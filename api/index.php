@@ -107,6 +107,42 @@ function assign_user_course_enrolment(mysqli $mysqli, int $userId, int $courseId
     }
 }
 
+function encrypt_credential(string $plain): string {
+    if ($plain === '') return '';
+    $key = hash('sha256', 'OTC_DEFENCE_PORTAL_AMC_SECURE_KEY_2026', true);
+    $iv = openssl_random_pseudo_bytes(16);
+    $enc = openssl_encrypt($plain, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    return base64_encode($iv . $enc);
+}
+
+function decrypt_credential(string $cipher): string {
+    if ($cipher === '') return '';
+    $key = hash('sha256', 'OTC_DEFENCE_PORTAL_AMC_SECURE_KEY_2026', true);
+    $raw = base64_decode($cipher);
+    if (strlen($raw) < 17) return '';
+    $iv = substr($raw, 0, 16);
+    $ciphertext = substr($raw, 16);
+    $plain = openssl_decrypt($ciphertext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    return ($plain !== false) ? $plain : '';
+}
+
+function ensure_otc_user_credentials_table(mysqli $mysqli): void {
+    static $ensured = false;
+    if ($ensured) return;
+    $mysqli->query("
+        CREATE TABLE IF NOT EXISTS mdl_otc_user_credentials (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            userid BIGINT NOT NULL UNIQUE,
+            username VARCHAR(100) NOT NULL,
+            password_enc TEXT NOT NULL,
+            timemodified BIGINT NOT NULL,
+            KEY idx_userid (userid),
+            KEY idx_username (username)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ");
+    $ensured = true;
+}
+
 function normalize_phone_number(?string $raw): string {
     if (empty($raw)) return '-';
     $raw = trim($raw);
@@ -736,6 +772,11 @@ if (preg_match('#^/api/users/(\d+)/courses/assign$#', $path, $pm)) {
 } elseif (preg_match('#^/api/course-ppts/(\d+)/stream$#', $path, $pm)) {
     $action = 'course-ppts-stream';
     $_GET['id'] = (int)$pm[1];
+} elseif (preg_match('#^/api/course-ppts/(\d+)/update$#', $path, $pm)) {
+    $action = 'course-ppts-update';
+    $_GET['id'] = (int)$pm[1];
+} elseif (preg_match('#^/api/course-ppts/update$#', $path, $pm)) {
+    $action = 'course-ppts-update';
 } elseif (preg_match('#^/api/course-ppts/(\d+)/delete$#', $path, $pm)) {
     $action = 'course-ppts-delete';
     $_GET['id'] = (int)$pm[1];
@@ -786,7 +827,7 @@ if ($isMutating) {
 }
 
 // 2. Enforce Content-Type and parse request payload (SEC-C03)
-$isUploadRoute = in_array($action, ['course-ppts-upload', 'commanders-upload', 'current-commanders-upload', 'users-bulk-upload', 'users-bulk-preview'], true);
+$isUploadRoute = in_array($action, ['course-ppts-upload', 'course-ppts-update', 'commanders-upload', 'current-commanders-upload', 'users-bulk-upload', 'users-bulk-preview'], true);
 $rawInput = file_get_contents('php://input');
 $body = [];
 
@@ -1734,10 +1775,13 @@ try {
                 $total = (int)($cRes['total'] ?? 0);
             }
 
-            // Fetch paginated records
+            ensure_otc_user_credentials_table($mysqli);
+
+            // Fetch paginated records with credentials
             $dataSql = "
-                SELECT u.id, u.username, u.firstname, u.lastname, u.email, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess
+                SELECT u.id, u.username, u.firstname, u.lastname, u.email, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess, u.password AS pass_hash, uc.password_enc
                 FROM mdl_user u
+                LEFT JOIN mdl_otc_user_credentials uc ON uc.userid = u.id
                 {$whereSql}
                 ORDER BY u.id ASC
                 LIMIT ? OFFSET ?
@@ -1816,6 +1860,29 @@ try {
                         'name' => $userRoleLabel
                     ]
                 ];
+                $plainPass = '';
+                if (!empty($row['password_enc'])) {
+                    $plainPass = decrypt_credential($row['password_enc']);
+                }
+                if ($plainPass === '' && !empty($row['pass_hash'])) {
+                    if (password_verify('Officer@2026!', $row['pass_hash'])) {
+                        $plainPass = 'Officer@2026!';
+                    } elseif (password_verify('Officer@123!', $row['pass_hash'])) {
+                        $plainPass = 'Officer@123!';
+                    }
+                    if ($plainPass !== '') {
+                        $enc = encrypt_credential($plainPass);
+                        $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), timemodified = VALUES(timemodified)");
+                        if ($sIns) {
+                            $sIns->bind_param('iss', $userId, $row['username'], $enc);
+                            $sIns->execute();
+                            $sIns->close();
+                        }
+                    }
+                }
+                $row['password'] = $plainPass;
+                unset($row['pass_hash'], $row['password_enc']);
+
                 $row['mobile'] = normalize_phone_number($row['mobile'] ?? $row['phone1'] ?? '');
                 $row['phone1'] = $row['mobile'];
                 $row['courses'] = $userCourses;
@@ -1892,11 +1959,27 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Last Name / Rank is required and must be 2-50 characters']);
                 break;
             }
+            if (strcasecmp($firstname, $lastname) === 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => "First Name and Last Name cannot contain the same value ('{$firstname}')."]);
+                break;
+            }
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Valid official email address is required (e.g. officer@amc.gov.in)']);
                 break;
             }
+            // Check duplicate official email in database
+            $dupEmail = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND LOWER(email) = LOWER(?) LIMIT 1");
+            $dupEmail->bind_param('s', $email);
+            $dupEmail->execute();
+            if ($rowEmail = $dupEmail->get_result()->fetch_assoc()) {
+                $dupEmail->close();
+                http_response_code(409);
+                echo json_encode(['status' => 'error', 'message' => "Official email '{$email}' is already registered to user '{$rowEmail['username']}'. Each user must have a unique email address."]);
+                break;
+            }
+            $dupEmail->close();
             $cleanMobile = preg_replace('/\D/', '', $mobile);
             if (strlen($cleanMobile) < 10 || strlen($cleanMobile) > 15) {
                 http_response_code(400);
@@ -1971,6 +2054,17 @@ try {
             $stmt->execute();
             $newUserId = (int)$stmt->insert_id;
             $stmt->close();
+
+            ensure_otc_user_credentials_table($mysqli);
+            if (!empty($password)) {
+                $enc = encrypt_credential($password);
+                $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
+                if ($sIns) {
+                    $sIns->bind_param('iss', $newUserId, $username, $enc);
+                    $sIns->execute();
+                    $sIns->close();
+                }
+            }
 
             // Assign role
             if ($role === 'instituteadmin') {
@@ -2115,15 +2209,29 @@ try {
                 $cRes->free();
             }
 
-            // Pre-scan for duplicate usernames and duplicate mobiles within the file
+            // Pre-scan for duplicate usernames, names, emails, and mobile numbers within the file
             $userCounts = [];
             $userDetails = [];
             $dupUsernames = [];
+
+            $nameCounts = [];
+            $nameDetails = [];
+            $dupNames = [];
+            $sameNameRows = [];
+
+            $emailCounts = [];
+            $emailDetails = [];
+            $dupEmails = [];
 
             $mobCounts = [];
             $mobDetails = [];
             $dupMobiles = [];
             $totalDataRows = 0;
+
+            $fIdx = $colMap['firstname'] ?? -1;
+            $lIdx = $colMap['lastname'] ?? -1;
+            $eIdx = $colMap['email'] ?? -1;
+            $mIdx = $colMap['mobile'] ?? -1;
 
             for ($i = $startIdx; $i < count($rows); $i++) {
                 $r = $rows[$i];
@@ -2148,7 +2256,62 @@ try {
                     $userDetails[$uKey]['rows'][] = $i + 1;
                 }
 
-                $mIdx = $colMap['mobile'] ?? -1;
+                // Track First Name and Last Name
+                $fVal = ($fIdx >= 0 && isset($r[$fIdx])) ? trim((string)$r[$fIdx]) : '';
+                $lVal = ($lIdx >= 0 && isset($r[$lIdx])) ? trim((string)$r[$lIdx]) : '';
+
+                // Check 1: First Name and Last Name containing the same value within row
+                if ($fVal !== '' && $lVal !== '' && strcasecmp($fVal, $lVal) === 0) {
+                    $sameNameRows[$i + 1] = [
+                        'row' => $i + 1,
+                        'username' => $uName,
+                        'firstname' => $fVal,
+                        'lastname' => $lVal
+                    ];
+                }
+
+                // Check 2: Duplicate full name (firstname + lastname) across rows
+                if ($fVal !== '' && $lVal !== '') {
+                    $fullN = $fVal . ' ' . $lVal;
+                    $nKey = strtolower($fullN);
+                    if (!isset($nameCounts[$nKey])) {
+                        $nameCounts[$nKey] = 1;
+                        $nameDetails[$nKey] = [
+                            'row' => $i + 1,
+                            'name' => $fullN,
+                            'firstname' => $fVal,
+                            'lastname' => $lVal,
+                            'usernames' => [$uName],
+                            'rows' => [$i + 1]
+                        ];
+                    } else {
+                        $nameCounts[$nKey]++;
+                        $dupNames[$nKey] = true;
+                        $nameDetails[$nKey]['rows'][] = $i + 1;
+                        $nameDetails[$nKey]['usernames'][] = $uName;
+                    }
+                }
+
+                // Track duplicate official email within the file
+                $eVal = ($eIdx >= 0 && isset($r[$eIdx])) ? trim((string)$r[$eIdx]) : '';
+                if ($eVal !== '') {
+                    $eKey = strtolower($eVal);
+                    if (!isset($emailCounts[$eKey])) {
+                        $emailCounts[$eKey] = 1;
+                        $emailDetails[$eKey] = [
+                            'row' => $i + 1,
+                            'email' => $eVal,
+                            'usernames' => [$uName],
+                            'rows' => [$i + 1]
+                        ];
+                    } else {
+                        $emailCounts[$eKey]++;
+                        $dupEmails[$eKey] = true;
+                        $emailDetails[$eKey]['rows'][] = $i + 1;
+                        $emailDetails[$eKey]['usernames'][] = $uName;
+                    }
+                }
+
                 $rawM = ($mIdx >= 0 && isset($r[$mIdx])) ? trim((string)$r[$mIdx]) : '';
                 $cleanM = preg_replace('/\D/', '', $rawM);
                 if (strlen($cleanM) >= 10) {
@@ -2163,6 +2326,22 @@ try {
                     } else {
                         $mobCounts[$c10]++;
                         $dupMobiles[$c10] = true;
+                    }
+                }
+            }
+
+            // Check database for existing usernames in mdl_user
+            $dbDuplicateUsernames = []; // uKey => registered username
+            if (!empty($userCounts)) {
+                $uList = array_keys($userCounts);
+                foreach ($uList as $uKey) {
+                    $chkU = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND LOWER(username) = ? LIMIT 1");
+                    $chkU->bind_param('s', $uKey);
+                    $chkU->execute();
+                    $dbRowU = $chkU->get_result()->fetch_assoc();
+                    $chkU->close();
+                    if ($dbRowU) {
+                        $dbDuplicateUsernames[$uKey] = $dbRowU['username'];
                     }
                 }
             }
@@ -2194,6 +2373,22 @@ try {
                 }
             }
 
+            // Check database for existing official emails in mdl_user
+            $dbDuplicateEmails = []; // eKey => registered username
+            if (!empty($emailCounts)) {
+                $emailList = array_keys($emailCounts);
+                foreach ($emailList as $eKey) {
+                    $chkE = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND LOWER(email) = ? LIMIT 1");
+                    $chkE->bind_param('s', $eKey);
+                    $chkE->execute();
+                    $dbRowE = $chkE->get_result()->fetch_assoc();
+                    $chkE->close();
+                    if ($dbRowE) {
+                        $dbDuplicateEmails[$eKey] = $dbRowE['username'];
+                    }
+                }
+            }
+
             $sampleRows = [];
             $rowValidations = [];
             $totalPreviewErrors = 0;
@@ -2207,13 +2402,50 @@ try {
                 $uIdx = $colMap['username'] ?? -1;
                 $uName = ($uIdx >= 0 && isset($sampleRow[$uIdx])) ? trim((string)$sampleRow[$uIdx]) : '';
 
-                // Validate username (duplicate in file)
+                // Validate username (duplicate in file or already in database)
                 if ($uName !== '') {
                     $uKey = strtolower($uName);
                     if (isset($dupUsernames[$uKey])) {
                         $otherRows = array_values(array_filter($userDetails[$uKey]['rows'], fn($rNum) => $rNum !== ($i + 1)));
                         $rowStr = !empty($otherRows) ? ' (e.g. Row ' . implode(', ', $otherRows) . ')' : '';
                         $rErrors['username'] = "Duplicate username '{$uName}' detected: Identical username is entered for multiple users in this file{$rowStr}. Duplicate usernames are not allowed.";
+                    } elseif (isset($dbDuplicateUsernames[$uKey])) {
+                        $rErrors['username'] = "Username '{$uName}' is already registered in the system. Duplicate usernames are not allowed.";
+                    }
+                }
+
+                // Validate First Name and Last Name
+                $fVal = ($fIdx >= 0 && isset($sampleRow[$fIdx])) ? trim((string)$sampleRow[$fIdx]) : '';
+                $lVal = ($lIdx >= 0 && isset($sampleRow[$lIdx])) ? trim((string)$sampleRow[$lIdx]) : '';
+
+                if ($fVal !== '' && $lVal !== '' && strcasecmp($fVal, $lVal) === 0) {
+                    $rErrors['firstname'] = "First Name and Last Name cannot contain the same value ('{$fVal}').";
+                    $rErrors['lastname'] = "First Name and Last Name cannot contain the same value ('{$lVal}').";
+                }
+
+                if ($fVal !== '' && $lVal !== '') {
+                    $fullN = $fVal . ' ' . $lVal;
+                    $nKey = strtolower($fullN);
+                    if (isset($dupNames[$nKey])) {
+                        $otherRows = array_values(array_filter($nameDetails[$nKey]['rows'], fn($rNum) => $rNum !== ($i + 1)));
+                        $rowStr = !empty($otherRows) ? ' (e.g. Row ' . implode(', ', $otherRows) . ')' : '';
+                        $rErrors['firstname'] = "Duplicate user name '{$fullN}' detected: Identical First & Last Name is entered for multiple users in this file{$rowStr}. Duplicate names are not allowed.";
+                        $rErrors['lastname'] = "Duplicate user name '{$fullN}' detected: Identical First & Last Name is entered for multiple users in this file{$rowStr}. Duplicate names are not allowed.";
+                    }
+                }
+
+                // Validate official email: format, duplicate within spreadsheet, or already registered in database
+                $eVal = ($eIdx >= 0 && isset($sampleRow[$eIdx])) ? trim((string)$sampleRow[$eIdx]) : '';
+                if ($eVal !== '') {
+                    $eKey = strtolower($eVal);
+                    if (!filter_var($eVal, FILTER_VALIDATE_EMAIL)) {
+                        $rErrors['email'] = "Invalid official email address format '{$eVal}'.";
+                    } elseif (isset($dupEmails[$eKey])) {
+                        $otherRows = array_values(array_filter($emailDetails[$eKey]['rows'], fn($rNum) => $rNum !== ($i + 1)));
+                        $rowStr = !empty($otherRows) ? ' (e.g. Row ' . implode(', ', $otherRows) . ')' : '';
+                        $rErrors['email'] = "Duplicate official email '{$eVal}' detected: Identical email is entered for multiple users in this file{$rowStr}. Each user must have a unique email address.";
+                    } elseif (isset($dbDuplicateEmails[$eKey])) {
+                        $rErrors['email'] = "Official email '{$eVal}' is already registered to user '{$dbDuplicateEmails[$eKey]}' in the system. Each user must have a unique email address.";
                     }
                 }
 
@@ -2236,7 +2468,7 @@ try {
                 $cIdx = $colMap['courses'] ?? -1;
                 $sIdx = $colMap['suspended'] ?? -1;
                 $statusRaw = ($sIdx >= 0 && isset($sampleRow[$sIdx])) ? strtolower(trim((string)$sampleRow[$sIdx])) : '';
-                $isSuspended = in_array($statusRaw, ['no', 'n', 'false', 'suspended', 'inactive', 'permanently suspended', '1'], true);
+                $isSuspended = in_array($statusRaw, ['no', 'n', 'false', 'suspended', 'inactive', 'deactive', 'permanently suspended', '1'], true);
 
                 if ($cIdx >= 0 && isset($sampleRow[$cIdx])) {
                     $coursesRaw = trim((string)$sampleRow[$cIdx]);
@@ -2274,6 +2506,13 @@ try {
                     'total_rows' => $totalDataRows,
                     'duplicate_usernames' => array_keys($dupUsernames),
                     'duplicate_username_details' => $userDetails,
+                    'db_duplicate_usernames' => $dbDuplicateUsernames,
+                    'duplicate_names' => array_keys($dupNames),
+                    'duplicate_name_details' => $nameDetails,
+                    'same_name_rows' => $sameNameRows,
+                    'duplicate_emails' => array_keys($dupEmails),
+                    'duplicate_email_details' => $emailDetails,
+                    'db_duplicate_emails' => $dbDuplicateEmails,
                     'duplicate_mobiles' => array_keys($dupMobiles),
                     'duplicate_details' => $mobDetails,
                     'db_duplicate_mobiles' => $dbDuplicateMobiles,
@@ -2400,9 +2639,18 @@ try {
             $errors = [];
             $totalDataRows = 0;
 
-            // Phase 1: Pre-scan spreadsheet for duplicate usernames & mobile numbers within the uploaded file
+            // Phase 1: Pre-scan spreadsheet for duplicate usernames, names, emails & mobile numbers within the uploaded file
             $fileUsernameOccurrences = []; // uKey => [ ['row' => rowNum, 'username' => username] ]
             $fileMobileOccurrences = []; // clean10 => [ ['row' => rowNum, 'username' => username, 'mobile' => mobile] ]
+            $fileNameOccurrences = []; // nameKey => [ ['row' => rowNum, 'username' => username, 'name' => fullN] ]
+            $fileEmailOccurrences = []; // emailKey => [ ['row' => rowNum, 'username' => username, 'email' => email] ]
+            $fileSameNameRows = []; // rowNum => ['username' => username, 'name' => fVal]
+
+            $fIdx = $colMap['firstname'] ?? -1;
+            $lIdx = $colMap['lastname'] ?? -1;
+            $eIdx = $colMap['email'] ?? -1;
+            $mIdx = $colMap['mobile'] ?? -1;
+
             for ($k = $startIdx; $k < count($rows); $k++) {
                 $kRow = $rows[$k];
                 if (empty($kRow)) continue;
@@ -2416,7 +2664,40 @@ try {
                     'username' => $uName
                 ];
 
-                $mIdx = $colMap['mobile'] ?? -1;
+                // Check First Name & Last Name
+                $fVal = ($fIdx >= 0 && isset($kRow[$fIdx])) ? trim((string)$kRow[$fIdx]) : '';
+                $lVal = ($lIdx >= 0 && isset($kRow[$lIdx])) ? trim((string)$kRow[$lIdx]) : '';
+
+                if ($fVal !== '' && $lVal !== '' && strcasecmp($fVal, $lVal) === 0) {
+                    $fileSameNameRows[$k + 1] = [
+                        'row' => $k + 1,
+                        'username' => $uName,
+                        'name' => $fVal
+                    ];
+                }
+
+                if ($fVal !== '' && $lVal !== '') {
+                    $fullN = $fVal . ' ' . $lVal;
+                    $nKey = strtolower($fullN);
+                    $fileNameOccurrences[$nKey][] = [
+                        'row' => $k + 1,
+                        'username' => $uName,
+                        'name' => $fullN
+                    ];
+                }
+
+                // Check Email
+                $eVal = ($eIdx >= 0 && isset($kRow[$eIdx])) ? trim((string)$kRow[$eIdx]) : '';
+                if ($eVal !== '') {
+                    $eKey = strtolower($eVal);
+                    $fileEmailOccurrences[$eKey][] = [
+                        'row' => $k + 1,
+                        'username' => $uName,
+                        'email' => $eVal
+                    ];
+                }
+
+                // Check Mobile
                 $rMob = ($mIdx >= 0 && isset($kRow[$mIdx])) ? trim((string)$kRow[$mIdx]) : '';
                 $cDigits = preg_replace('/\D/', '', $rMob);
                 if (strlen($cDigits) >= 10) {
@@ -2433,6 +2714,20 @@ try {
             foreach ($fileUsernameOccurrences as $uKey => $occurrences) {
                 if (count($occurrences) > 1) {
                     $duplicateUsernamesInFile[$uKey] = $occurrences;
+                }
+            }
+
+            $duplicateNamesInFile = [];
+            foreach ($fileNameOccurrences as $nKey => $occurrences) {
+                if (count($occurrences) > 1) {
+                    $duplicateNamesInFile[$nKey] = $occurrences;
+                }
+            }
+
+            $duplicateEmailsInFile = [];
+            foreach ($fileEmailOccurrences as $eKey => $occurrences) {
+                if (count($occurrences) > 1) {
+                    $duplicateEmailsInFile[$eKey] = $occurrences;
                 }
             }
 
@@ -2480,6 +2775,21 @@ try {
                     continue;
                 }
 
+                // Check 1c: Username already registered in database
+                $chkUser = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND LOWER(username) = ? LIMIT 1");
+                $chkUser->bind_param('s', $uKey);
+                $chkUser->execute();
+                $existingUserRow = $chkUser->get_result()->fetch_assoc();
+                $chkUser->close();
+                if ($existingUserRow) {
+                    $errors[] = [
+                        'row' => $i + 1,
+                        'username' => $username,
+                        'error' => "Username '{$username}' is already registered in the system. Duplicate usernames are not allowed."
+                    ];
+                    continue;
+                }
+
                 // 2. Validate First Name / Initials (REQUIRED)
                 $firstname = $getVal('firstname');
                 if ($firstname === '' || strlen($firstname) < 2 || strlen($firstname) > 50 || !preg_match('/^[\p{L}\s.\'-]+$/u', $firstname)) {
@@ -2494,10 +2804,71 @@ try {
                     continue;
                 }
 
-                // 4. Validate Email (REQUIRED)
+                // Check 3b: First Name and Last Name containing the same value
+                if (strcasecmp($firstname, $lastname) === 0) {
+                    $errors[] = [
+                        'row' => $i + 1,
+                        'username' => $username,
+                        'error' => "First Name and Last Name contain the same value ('{$firstname}'). First Name and Last Name must be distinct."
+                    ];
+                    continue;
+                }
+
+                // Check 3c: Duplicate full name (firstname + lastname) within uploaded spreadsheet
+                $nameKey = strtolower(trim($firstname . ' ' . $lastname));
+                if (isset($duplicateNamesInFile[$nameKey])) {
+                    $occurrences = $duplicateNamesInFile[$nameKey];
+                    $otherRows = [];
+                    foreach ($occurrences as $occ) {
+                        if ($occ['row'] !== ($i + 1)) {
+                            $otherRows[] = "{$occ['username']} (Row {$occ['row']})";
+                        }
+                    }
+                    $errors[] = [
+                        'row' => $i + 1,
+                        'username' => $username,
+                        'error' => "Duplicate name '{$firstname} {$lastname}'. Identical First and Last Name is entered for multiple users in this file: " . implode(', ', $otherRows) . ". Duplicate names are not allowed."
+                    ];
+                    continue;
+                }
+
+                // 4. Validate Email (REQUIRED & UNIQUE)
                 $email = $getVal('email');
                 if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                     $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Valid official email address is required (e.g. officer@amc.gov.in)'];
+                    continue;
+                }
+
+                // Check 4b: Duplicate official email within uploaded spreadsheet
+                $emailKey = strtolower($email);
+                if (isset($duplicateEmailsInFile[$emailKey])) {
+                    $occurrences = $duplicateEmailsInFile[$emailKey];
+                    $otherRows = [];
+                    foreach ($occurrences as $occ) {
+                        if ($occ['row'] !== ($i + 1)) {
+                            $otherRows[] = "{$occ['username']} (Row {$occ['row']})";
+                        }
+                    }
+                    $errors[] = [
+                        'row' => $i + 1,
+                        'username' => $username,
+                        'error' => "Duplicate official email '{$email}'. Identical email is entered for multiple users in this file: " . implode(', ', $otherRows) . ". Each user must have a unique email address."
+                    ];
+                    continue;
+                }
+
+                // Check 4c: Email address already registered in database
+                $chkEmail = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND LOWER(email) = ? LIMIT 1");
+                $chkEmail->bind_param('s', $emailKey);
+                $chkEmail->execute();
+                $existingEmailUser = $chkEmail->get_result()->fetch_assoc();
+                $chkEmail->close();
+                if ($existingEmailUser) {
+                    $errors[] = [
+                        'row' => $i + 1,
+                        'username' => $username,
+                        'error' => "Official email '{$email}' is already registered to user '{$existingEmailUser['username']}' in the system. Each user must have a unique email address."
+                    ];
                     continue;
                 }
 
@@ -2566,10 +2937,10 @@ try {
                 }
                 if (in_array($statusRaw, ['yes', 'y', 'true', 'active', '0'], true)) {
                     $suspended = 0; // Active
-                } elseif (in_array($statusRaw, ['no', 'n', 'false', 'suspended', 'inactive', 'permanently suspended', 'permanent suspended', '1'], true)) {
-                    $suspended = 1; // Permanently Suspended
+                } elseif (in_array($statusRaw, ['no', 'n', 'false', 'suspended', 'inactive', 'deactive', 'permanently suspended', 'permanent suspended', '1'], true)) {
+                    $suspended = 1; // Deactive
                 } else {
-                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "Invalid Active Status '{$statusRaw}'. Must be 'Yes' (Active) or 'No' (Permanently Suspended)."];
+                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "Invalid Active Status '{$statusRaw}'. Must be 'Yes' (Active) or 'No' (Deactive)."];
                     continue;
                 }
 
@@ -2591,7 +2962,7 @@ try {
                     continue;
                 }
 
-                // 8. Validate Courses (REQUIRED for Active, Optional for Permanently Suspended)
+                // 8. Validate Courses (REQUIRED for Active, Optional for Deactive)
                 $coursesRaw = trim($getVal('courses'));
                 $isSuspended = ($suspended === 1);
                 $courseIds = [];
@@ -2618,7 +2989,7 @@ try {
 
                 if ($existing) {
                     $existingId = (int)$existing['id'];
-                    $statusLabel = ($suspended === 1) ? 'Permanently Suspended' : 'Active';
+                    $statusLabel = ($suspended === 1) ? 'Deactive' : 'Active';
 
                     if (!empty($password)) {
                         $pwdErr = null;
@@ -2635,6 +3006,17 @@ try {
                     }
                     $upStmt->execute();
                     $upStmt->close();
+
+                    ensure_otc_user_credentials_table($mysqli);
+                    if (!empty($password)) {
+                        $enc = encrypt_credential($password);
+                        $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
+                        if ($sIns) {
+                            $sIns->bind_param('iss', $existingId, $username, $enc);
+                            $sIns->execute();
+                            $sIns->close();
+                        }
+                    }
 
                     // Synchronize system-level role assignments
                     $delRa = $mysqli->prepare("DELETE FROM mdl_role_assignments WHERE userid = ? AND contextid = 1");
@@ -2699,6 +3081,17 @@ try {
                 $newUserId = (int)$stmt->insert_id;
                 $stmt->close();
 
+                ensure_otc_user_credentials_table($mysqli);
+                if (!empty($password)) {
+                    $enc = encrypt_credential($password);
+                    $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
+                    if ($sIns) {
+                        $sIns->bind_param('iss', $newUserId, $username, $enc);
+                        $sIns->execute();
+                        $sIns->close();
+                    }
+                }
+
                 if ($role === 'instituteadmin' && $instAdminRoleId) {
                     $insRa = $mysqli->prepare("INSERT INTO mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, UNIX_TIMESTAMP(), 2)");
                     $insRa->bind_param('ii', $instAdminRoleId, $newUserId);
@@ -2715,7 +3108,7 @@ try {
                     assign_user_course_enrolment($mysqli, $newUserId, (int)$cId, $role);
                 }
 
-                $statusLabel = ($suspended === 1) ? 'Permanently Suspended' : 'Active';
+                $statusLabel = ($suspended === 1) ? 'Deactive' : 'Active';
                 $created[] = [
                     'row' => $i + 1,
                     'username' => $username,
@@ -2832,11 +3225,27 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Last Name / Rank must be between 2 and 50 characters']);
                 break;
             }
+            if (strcasecmp($firstname, $lastname) === 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => "First Name and Last Name cannot contain the same value ('{$firstname}')."]);
+                break;
+            }
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Valid official email address is required']);
                 break;
             }
+            // Check duplicate official email for another user in database
+            $dupEmail = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE deleted = 0 AND id != ? AND LOWER(email) = LOWER(?) LIMIT 1");
+            $dupEmail->bind_param('is', $userId, $email);
+            $dupEmail->execute();
+            if ($rowEmail = $dupEmail->get_result()->fetch_assoc()) {
+                $dupEmail->close();
+                http_response_code(409);
+                echo json_encode(['status' => 'error', 'message' => "Official email '{$email}' is already registered to user '{$rowEmail['username']}'. Each user must have a unique email address."]);
+                break;
+            }
+            $dupEmail->close();
             $cleanMobile = preg_replace('/\D/', '', $mobile);
             if (strlen($cleanMobile) < 10 || strlen($cleanMobile) > 15) {
                 http_response_code(400);
@@ -2919,6 +3328,17 @@ try {
             }
             $stmt->execute();
             $stmt->close();
+
+            ensure_otc_user_credentials_table($mysqli);
+            if (!empty($password)) {
+                $enc = encrypt_credential($password);
+                $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
+                if ($sIns) {
+                    $sIns->bind_param('iss', $userId, $targetUserRow['username'], $enc);
+                    $sIns->execute();
+                    $sIns->close();
+                }
+            }
 
             // Update role assignment if role specified
             if (!empty($role) && in_array($role, ['instituteadmin', 'courseadmin', 'student'])) {
@@ -3477,8 +3897,7 @@ try {
                 }
 
                 $tCreated = (int)$row['timecreated'];
-                $timeFmtPref = $_GET['time_format'] ?? ($_COOKIE['otc_time_format'] ?? '12h');
-                $defaultFormatted = ($timeFmtPref === '24h') ? date('d M Y, H:i', $tCreated) : date('d M Y, h:i A', $tCreated);
+                $defaultFormatted = date('d M Y, H:i', $tCreated);
 
                 $ppts[] = [
                     'id' => (int)$row['id'],
@@ -3824,8 +4243,7 @@ try {
             ], 'SUCCESS', $currentUser);
 
             $tNow = time();
-            $timeFmtPref = $_POST['time_format'] ?? ($_COOKIE['otc_time_format'] ?? '12h');
-            $defaultFormatted = ($timeFmtPref === '24h') ? date('d M Y, H:i', $tNow) : date('d M Y, h:i A', $tNow);
+            $defaultFormatted = date('d M Y, H:i', $tNow);
 
             echo json_encode([
                 'status' => 'success',
@@ -3853,6 +4271,223 @@ try {
                     'timecreated_formatted_12h' => date('d M Y, h:i A', $tNow),
                     'timecreated_formatted_24h' => date('d M Y, H:i', $tNow),
                     'download_url' => '/api/course-ppts/' . $newPptId . '/download'
+                ]
+            ]);
+            break;
+
+        // =====================================================================
+        // COURSE PPTS: Update presentation (Institute Admin or assigned Course Admin)
+        // =====================================================================
+        case 'course-ppts-update':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_auth();
+
+            $pptId = (int)($_POST['id'] ?? ($_POST['ppt_id'] ?? ($_GET['id'] ?? ($body['id'] ?? 0))));
+            if ($pptId < 1) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid presentation id is required']);
+                break;
+            }
+
+            // Fetch existing presentation
+            $stmt = $mysqli->prepare("SELECT * FROM mdl_course_ppts WHERE id = ? LIMIT 1");
+            $stmt->bind_param('i', $pptId);
+            $stmt->execute();
+            $ppt = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if (!$ppt) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
+                break;
+            }
+
+            $courseId = (int)$ppt['course_id'];
+            if (!can_user_access_course($mysqli, $currentUser, $courseId, true)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Access denied. You do not have permission to update this presentation.']);
+                break;
+            }
+
+            $title = trim($_POST['title'] ?? ($body['title'] ?? $ppt['title']));
+            if (empty($title)) {
+                $title = $ppt['title'];
+            }
+            $title = mb_substr($title, 0, 255);
+
+            $slideCount = (int)$ppt['slide_count'];
+            if (isset($_POST['slide_count']) && trim((string)$_POST['slide_count']) !== '') {
+                $customSlides = (int)$_POST['slide_count'];
+                if ($customSlides > 0) $slideCount = $customSlides;
+            }
+
+            $storageDir = '/var/www/moodledata/course_ppts';
+            if (!is_dir($storageDir)) {
+                @mkdir($storageDir, 0770, true);
+            }
+
+            $hasNewPptFile = isset($_FILES['file']) && is_array($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK;
+            $hasNewMediaFile = isset($_FILES['media_file']) && is_array($_FILES['media_file']) && $_FILES['media_file']['error'] === UPLOAD_ERR_OK;
+
+            // Handle optional new PPT file replacement
+            $origFilename = $ppt['original_filename'];
+            $storedFilename = $ppt['stored_filename'];
+            $fileSize = (int)$ppt['file_size'];
+            $canonicalMime = $ppt['mime_type'];
+            $destinationPath = $ppt['storage_path'] ?? ($storageDir . '/' . $storedFilename);
+
+            if ($hasNewPptFile) {
+                $file = $_FILES['file'];
+                if ($file['size'] > 50 * 1024 * 1024) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Presentation file exceeds 50MB limit']);
+                    break;
+                }
+                $newOrigFilename = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($file['name']));
+                $ext = strtolower(pathinfo($newOrigFilename, PATHINFO_EXTENSION));
+                if (!in_array($ext, ['ppt', 'pptx'])) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Invalid presentation extension. Only .ppt and .pptx are supported.']);
+                    break;
+                }
+
+                $newStoredFilename = 'course_' . $courseId . '_' . bin2hex(random_bytes(16)) . '.' . $ext;
+                $newDestPath = $storageDir . '/' . $newStoredFilename;
+
+                if (!move_uploaded_file($file['tmp_name'], $newDestPath)) {
+                    http_response_code(500);
+                    echo json_encode(['status' => 'error', 'message' => 'Failed to save uploaded presentation file']);
+                    break;
+                }
+                @chmod($newDestPath, 0660);
+
+                // Unlink old PPT file
+                if (!empty($storedFilename) && file_exists($storageDir . '/' . $storedFilename)) {
+                    @unlink($storageDir . '/' . $storedFilename);
+                }
+
+                $origFilename = $newOrigFilename;
+                $storedFilename = $newStoredFilename;
+                $destinationPath = $newDestPath;
+                $fileSize = (int)$file['size'];
+                $canonicalMime = ($ext === 'pptx') ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/vnd.ms-powerpoint';
+                if (!isset($_POST['slide_count']) || trim((string)$_POST['slide_count']) === '') {
+                    $detectedSlides = extract_presentation_slide_count($newDestPath, $ext);
+                    if ($detectedSlides > 0) $slideCount = $detectedSlides;
+                }
+            }
+
+            // Handle optional new Media file replacement
+            $mediaOrigFilename = $ppt['media_filename'];
+            $mediaStoredFilename = $ppt['media_stored_filename'];
+            $mediaSize = (int)$ppt['media_file_size'];
+            $mediaMime = $ppt['media_mime_type'];
+            $mediaType = $ppt['media_type'];
+            $mediaDestPath = $ppt['media_storage_path'] ?? ($storageDir . '/' . $mediaStoredFilename);
+
+            if ($hasNewMediaFile) {
+                $mFile = $_FILES['media_file'];
+                if ($mFile['size'] > 250 * 1024 * 1024) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Lecture media file exceeds 250MB limit']);
+                    break;
+                }
+                $newMediaOrig = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($mFile['name']));
+                $mExt = strtolower(pathinfo($newMediaOrig, PATHINFO_EXTENSION));
+                $mInfo = detect_media_type($mExt);
+                if (!$mInfo) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Unsupported lecture media format']);
+                    break;
+                }
+
+                $newMediaStored = 'media_crs' . $courseId . '_' . bin2hex(random_bytes(16)) . '.' . $mExt;
+                $newMediaDest = $storageDir . '/' . $newMediaStored;
+
+                if (!move_uploaded_file($mFile['tmp_name'], $newMediaDest)) {
+                    http_response_code(500);
+                    echo json_encode(['status' => 'error', 'message' => 'Failed to save uploaded lecture media file']);
+                    break;
+                }
+                @chmod($newMediaDest, 0660);
+
+                // Unlink old media file
+                if (!empty($mediaStoredFilename) && file_exists($storageDir . '/' . $mediaStoredFilename)) {
+                    @unlink($storageDir . '/' . $mediaStoredFilename);
+                }
+
+                $mediaOrigFilename = $newMediaOrig;
+                $mediaStoredFilename = $newMediaStored;
+                $mediaDestPath = $newMediaDest;
+                $mediaSize = (int)$mFile['size'];
+                $mediaMime = $mInfo['mime'];
+                $mediaType = $mInfo['type'];
+            }
+
+            $upStmt = $mysqli->prepare("
+                UPDATE mdl_course_ppts SET
+                    title = ?,
+                    original_filename = ?,
+                    stored_filename = ?,
+                    storage_path = ?,
+                    file_size = ?,
+                    mime_type = ?,
+                    slide_count = ?,
+                    media_filename = ?,
+                    media_stored_filename = ?,
+                    media_storage_path = ?,
+                    media_file_size = ?,
+                    media_mime_type = ?,
+                    media_type = ?,
+                    timemodified = UNIX_TIMESTAMP()
+                WHERE id = ?
+            ");
+            $upStmt->bind_param('ssssisisssissi',
+                $title,
+                $origFilename,
+                $storedFilename,
+                $destinationPath,
+                $fileSize,
+                $canonicalMime,
+                $slideCount,
+                $mediaOrigFilename,
+                $mediaStoredFilename,
+                $mediaDestPath,
+                $mediaSize,
+                $mediaMime,
+                $mediaType,
+                $pptId
+            );
+
+            if (!$upStmt->execute()) {
+                $err = $upStmt->error;
+                $upStmt->close();
+                http_response_code(500);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to update presentation: ' . $err]);
+                break;
+            }
+            $upStmt->close();
+
+            log_audit_event($mysqli, 'PPT_UPDATE', 'presentation', (string)$pptId, [
+                'course_id' => $courseId,
+                'title' => $title,
+                'slide_count' => $slideCount,
+                'replaced_ppt' => $hasNewPptFile,
+                'replaced_media' => $hasNewMediaFile
+            ], 'SUCCESS', $currentUser);
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => "Presentation '{$title}' updated successfully",
+                'data' => [
+                    'id' => $pptId,
+                    'course_id' => $courseId,
+                    'title' => $title,
+                    'slide_count' => $slideCount
                 ]
             ]);
             break;

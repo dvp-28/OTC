@@ -162,77 +162,39 @@ function applyTheme(theme) {
 }
 
 // ============================================================
-// TIME FORMAT ENGINE (12-Hour AM/PM vs 24-Hour)
+// TIME FORMAT ENGINE (24-Hour Military Format System-Wide)
 // ============================================================
 let currentLoadedCanUpload = false;
 
 function getTimeFormat() {
-    return localStorage.getItem('otc_time_format') || '12h';
+    return '24h';
 }
 
 function setTimeFormat(format) {
-    const valid = (format === '24h') ? '24h' : '12h';
-    localStorage.setItem('otc_time_format', valid);
+    localStorage.setItem('otc_time_format', '24h');
     try {
-        document.cookie = `otc_time_format=${valid}; path=/; max-age=31536000; SameSite=Lax`;
+        document.cookie = `otc_time_format=24h; path=/; max-age=31536000; SameSite=Lax`;
     } catch (e) {}
-    applyTimeFormatUI(valid);
     refreshAllFormattedTimes();
 }
 window.setTimeFormat = setTimeFormat;
 
 function toggleTimeFormat() {
-    const current = getTimeFormat();
-    setTimeFormat(current === '12h' ? '24h' : '12h');
+    setTimeFormat('24h');
 }
 window.toggleTimeFormat = toggleTimeFormat;
 
 function applyTimeFormatUI(format) {
-    const is12 = (format === '12h');
-    
-    // Header toggle button label
-    const label = document.getElementById('time-format-label-text');
-    if (label) {
-        label.textContent = is12 ? '12-Hour' : '24-Hour';
-    }
-
-    const btn = document.getElementById('time-format-toggle-btn');
-    if (btn) {
-        btn.setAttribute('title', is12 ? 'Current: 12-Hour (AM/PM) • Click to switch to 24-Hour' : 'Current: 24-Hour • Click to switch to 12-Hour (AM/PM)');
-    }
-
-    // Settings popup buttons active state (if present)
-    const opt12 = document.getElementById('opt-time-12h');
-    const opt24 = document.getElementById('opt-time-24h');
-    if (opt12) {
-        opt12.style.background = is12 ? 'var(--gold-primary)' : 'transparent';
-        opt12.style.color = is12 ? '#000000' : 'var(--text-muted)';
-        opt12.style.fontWeight = is12 ? '700' : '500';
-    }
-    if (opt24) {
-        opt24.style.background = !is12 ? 'var(--gold-primary)' : 'transparent';
-        opt24.style.color = !is12 ? '#000000' : 'var(--text-muted)';
-        opt24.style.fontWeight = !is12 ? '700' : '500';
-    }
+    // 24-hour time format is permanently enforced system-wide
 }
 
 function formatTimeOnly(dateObj) {
     const d = (dateObj instanceof Date) ? dateObj : new Date(dateObj);
     if (isNaN(d.getTime())) return '';
-    const is12 = (getTimeFormat() === '12h');
     const hours = d.getHours();
     const minutes = String(d.getMinutes()).padStart(2, '0');
-
-    if (is12) {
-        const ampm = hours >= 12 ? 'PM' : 'AM';
-        let h12 = hours % 12;
-        if (h12 === 0) h12 = 12;
-        const hStr = String(h12).padStart(2, '0');
-        return `${hStr}:${minutes} ${ampm}`;
-    } else {
-        const hStr = String(hours).padStart(2, '0');
-        return `${hStr}:${minutes}`;
-    }
+    const hStr = String(hours).padStart(2, '0');
+    return `${hStr}:${minutes}`;
 }
 
 function formatDateTime(val) {
@@ -1900,14 +1862,17 @@ function renderCoursePpts(ppts, canUpload) {
                 </td>
                 <td style="text-align: left; white-space: nowrap;">
                     <div style="display: flex; align-items: center; gap: 0.45rem;">
-                        <button class="btn-card" onclick="downloadCoursePpt(${p.id})" style="padding: 0.38rem 0.75rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.35rem;" title="Download presentation file">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                            <span>Download</span>
+                        ${canUpload ? `
+                        <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${p.id})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit / Update Presentation" aria-label="Edit / Update Presentation">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                        </button>
+                        ` : ''}
+                        <button class="btn-card btn-table-action" onclick="downloadCoursePpt(${p.id})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download" aria-label="Download">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                         </button>
                         ${canUpload ? `
-                        <button class="btn-card danger" onclick="openDeletePptModal(${p.id}, '${safeTitle}')" style="padding: 0.38rem 0.7rem; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.35rem; color: #f87171; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1);" title="Delete presentation">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                            <span>Delete</span>
+                        <button class="btn-card danger btn-table-action" onclick="openDeletePptModal(${p.id}, '${safeTitle}')" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: #f87171; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1);" title="Delete" aria-label="Delete">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                         </button>
                         ` : ''}
                     </div>
@@ -1935,6 +1900,17 @@ function openAddPptModal() {
     if (courseNameEl && course) {
         courseNameEl.textContent = `${course.shortname} — ${course.fullname}`;
     }
+
+    const titleH2 = document.getElementById('modal-add-ppt-title');
+    if (titleH2) {
+        titleH2.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+            Upload Course Presentation
+        `;
+    }
+
+    const pptIdInp = document.getElementById('ppt-form-id');
+    if (pptIdInp) pptIdInp.value = '';
 
     document.getElementById('ppt-form-course-id').value = activeCourseId;
     document.getElementById('ppt-form-title').value = '';
@@ -1967,6 +1943,78 @@ function openAddPptModal() {
 
     document.getElementById('modal-add-ppt').classList.add('visible');
 }
+window.openAddPptModal = openAddPptModal;
+
+function openEditPptModal(pptId) {
+    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id) === parseInt(pptId));
+    if (!ppt) {
+        showToast('Presentation record not found', 'error');
+        return;
+    }
+    const cId = parseInt(ppt.course_id) || activeCourseId;
+    const course = courses.find(c => parseInt(c.id) === cId);
+    const courseNameEl = document.getElementById('modal-ppt-course-name');
+    if (courseNameEl && course) {
+        courseNameEl.textContent = `${course.shortname} — ${course.fullname}`;
+    }
+
+    const titleH2 = document.getElementById('modal-add-ppt-title');
+    if (titleH2) {
+        titleH2.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+            Edit Course Presentation
+        `;
+    }
+
+    const pptIdInp = document.getElementById('ppt-form-id');
+    if (pptIdInp) pptIdInp.value = ppt.id;
+
+    document.getElementById('ppt-form-course-id').value = cId;
+    document.getElementById('ppt-form-title').value = ppt.title || '';
+    document.getElementById('ppt-form-slides').value = ppt.slide_count || '';
+    document.getElementById('ppt-form-file').value = '';
+    const mediaInput = document.getElementById('ppt-form-media-file');
+    if (mediaInput) mediaInput.value = '';
+
+    const selInfo = document.getElementById('ppt-file-selected-info');
+    const nameEl = document.getElementById('ppt-selected-filename');
+    const sizeEl = document.getElementById('ppt-selected-filesize');
+    if (ppt.original_filename) {
+        if (nameEl) nameEl.textContent = `Current File: ${ppt.original_filename}`;
+        if (sizeEl) sizeEl.textContent = `${ppt.file_size_formatted || ''} (Click to choose new file to replace)`;
+        if (selInfo) selInfo.style.display = 'block';
+    } else {
+        if (selInfo) selInfo.style.display = 'none';
+    }
+
+    const mediaSelInfo = document.getElementById('media-file-selected-info');
+    const mediaNameEl = document.getElementById('media-selected-filename');
+    const mediaSizeEl = document.getElementById('media-selected-filesize');
+    if (ppt.media_filename) {
+        if (mediaNameEl) mediaNameEl.textContent = `Current Media: ${ppt.media_filename}`;
+        if (mediaSizeEl) mediaSizeEl.textContent = `${ppt.media_file_size_formatted || ''} • ${ppt.media_type ? ppt.media_type.toUpperCase() : 'MEDIA'} (Click to choose new file to replace)`;
+        if (mediaSelInfo) mediaSelInfo.style.display = 'block';
+    } else {
+        if (mediaSelInfo) mediaSelInfo.style.display = 'none';
+    }
+
+    const prog = document.getElementById('ppt-upload-progress-container');
+    if (prog) prog.style.display = 'none';
+
+    const errMsg = document.getElementById('ppt-upload-error-msg');
+    if (errMsg) errMsg.style.display = 'none';
+
+    const submitBtn = document.getElementById('btn-submit-ppt-upload');
+    if (submitBtn) {
+        submitBtn.disabled = false;
+        document.getElementById('btn-submit-ppt-text').textContent = 'Update Presentation';
+    }
+    const cancelBtn = document.getElementById('btn-cancel-ppt-upload');
+    if (cancelBtn) cancelBtn.disabled = false;
+
+    document.getElementById('modal-add-ppt').classList.add('visible');
+}
+window.openEditPptModal = openEditPptModal;
 
 function handlePptFileSelect(input) {
     const selInfo = document.getElementById('ppt-file-selected-info');
@@ -2061,6 +2109,8 @@ function handleMediaFileSelect(input) {
 }
 
 async function submitAddPpt() {
+    const pptId = parseInt(document.getElementById('ppt-form-id').value) || 0;
+    const isUpdate = (pptId > 0);
     const courseId = parseInt(document.getElementById('ppt-form-course-id').value);
     const title = document.getElementById('ppt-form-title').value.trim();
     const fileInput = document.getElementById('ppt-form-file');
@@ -2082,7 +2132,7 @@ async function submitAddPpt() {
     const hasPpt = (fileInput && fileInput.files && fileInput.files[0]);
     const hasMedia = (mediaInput && mediaInput.files && mediaInput.files[0]);
 
-    if (!hasPpt && !hasMedia) {
+    if (!isUpdate && !hasPpt && !hasMedia) {
         showToast('Please select a PowerPoint presentation (.ppt/.pptx) or lecture video/audio file', 'error');
         return;
     }
@@ -2094,6 +2144,10 @@ async function submitAddPpt() {
 
     // Prepare FormData
     const formData = new FormData();
+    if (isUpdate) {
+        formData.append('id', pptId);
+        formData.append('ppt_id', pptId);
+    }
     formData.append('course_id', courseId);
     formData.append('title', title);
 
@@ -2126,15 +2180,15 @@ async function submitAddPpt() {
     // Prevent duplicate submits & set loading state
     if (submitBtn) submitBtn.disabled = true;
     if (cancelBtn) cancelBtn.disabled = true;
-    if (btnText) btnText.textContent = 'Uploading...';
-    if (progLabel) progLabel.textContent = (hasMedia ? 'Uploading media & presentation...' : 'Uploading presentation...');
+    if (btnText) btnText.textContent = isUpdate ? 'Updating...' : 'Uploading...';
+    if (progLabel) progLabel.textContent = isUpdate ? 'Updating presentation...' : (hasMedia ? 'Uploading media & presentation...' : 'Uploading presentation...');
     if (errMsg) errMsg.style.display = 'none';
     if (progContainer) progContainer.style.display = 'block';
     if (progBar) progBar.style.width = '10%';
     if (progPercent) progPercent.textContent = '10%';
 
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/course-ppts/upload', true);
+    xhr.open('POST', isUpdate ? '/api/course-ppts/update' : '/api/course-ppts/upload', true);
     const pptUploadToken = csrfToken || sessionStorage.getItem('ek_csrf_token') || '';
     if (pptUploadToken) {
         xhr.setRequestHeader('X-CSRF-Token', pptUploadToken);
@@ -2159,13 +2213,13 @@ async function submitAddPpt() {
         if (xhr.status >= 200 && xhr.status < 300 && resp && resp.status === 'success') {
             if (progBar) progBar.style.width = '100%';
             if (progPercent) progPercent.textContent = '100%';
-            showToast(resp.message || 'Presentation uploaded successfully', 'success');
+            showToast(resp.message || (isUpdate ? 'Presentation updated successfully' : 'Presentation uploaded successfully'), 'success');
             closeModal('modal-add-ppt');
             if (activeCourseId === courseId) {
                 loadCoursePpts(courseId);
             }
         } else {
-            const err = (resp && resp.message) ? resp.message : ('Upload failed (HTTP ' + xhr.status + ')');
+            const err = (resp && resp.message) ? resp.message : ((isUpdate ? 'Update' : 'Upload') + ' failed (HTTP ' + xhr.status + ')');
             if (errMsg) {
                 errMsg.textContent = err;
                 errMsg.style.display = 'block';
@@ -2173,13 +2227,13 @@ async function submitAddPpt() {
             showToast(err, 'error');
             if (submitBtn) submitBtn.disabled = false;
             if (cancelBtn) cancelBtn.disabled = false;
-            if (btnText) btnText.textContent = 'Upload Presentation';
+            if (btnText) btnText.textContent = isUpdate ? 'Update Presentation' : 'Upload Presentation';
             if (progContainer) progContainer.style.display = 'none';
         }
     };
 
     xhr.onerror = () => {
-        const err = 'Network or connection error during upload';
+        const err = 'Network or connection error during ' + (isUpdate ? 'update' : 'upload');
         if (errMsg) {
             errMsg.textContent = err;
             errMsg.style.display = 'block';
@@ -2187,7 +2241,7 @@ async function submitAddPpt() {
         showToast(err, 'error');
         if (submitBtn) submitBtn.disabled = false;
         if (cancelBtn) cancelBtn.disabled = false;
-        if (btnText) btnText.textContent = 'Upload Presentation';
+        if (btnText) btnText.textContent = isUpdate ? 'Update Presentation' : 'Upload Presentation';
         if (progContainer) progContainer.style.display = 'none';
     };
 
@@ -2265,6 +2319,7 @@ async function loadUsers() {
         const data = await res.json();
         if (data.status === 'success') {
             allUsers = data.data;
+            window.allUsers = allUsers;
             renderUsers(allUsers);
         } else {
             showToast(data.message || 'Failed to fetch users', 'error');
@@ -2341,7 +2396,7 @@ function renderUsers(users) {
         }).join(' ');
 
         const statusTag = u.suspended == 1
-            ? `<span class="badge-status-suspended"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444;"></span>Permanently Suspended</span>`
+            ? `<span class="badge-status-suspended"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444;"></span>Deactive</span>`
             : `<span class="badge-status-active"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#22c55e;"></span>Active</span>`;
 
         const isSelf = currentUser && parseInt(currentUser.id) === parseInt(u.id);
@@ -2359,19 +2414,16 @@ function renderUsers(users) {
             <td>${statusTag}</td>
             <td>
                 <div style="display: flex; align-items: center; gap: 0.45rem;">
-                    <button type="button" class="btn-card btn-edit-user" data-id="${u.id}" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;" onclick="openEditUserModal(${u.id})">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-                        <span>Edit</span>
+                    <button type="button" class="btn-card btn-table-action btn-edit-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit" aria-label="Edit" onclick="openEditUserModal(${u.id})">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>
                     ${isProtected ? `
-                    <button type="button" class="btn-card" disabled title="${isSelf ? 'Cannot delete your active session account' : 'Protected administrator'}" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; opacity: 0.35; cursor: not-allowed; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        <span>Delete</span>
+                    <button type="button" class="btn-card btn-table-action" disabled title="${isSelf ? 'Cannot delete your active session account' : 'Protected administrator'}" aria-label="Delete" style="width: 32px; height: 32px; padding: 0; opacity: 0.35; cursor: not-allowed; display: inline-flex; align-items: center; justify-content: center;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     </button>
                     ` : `
-                    <button type="button" class="btn-card danger btn-delete-user" data-id="${u.id}" style="padding: 0.3rem 0.65rem; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap;" onclick="confirmDeleteUser(${u.id}, '${esc(u.username)}', '${esc(u.firstname + ' ' + u.lastname)}')">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                        <span>Delete</span>
+                    <button type="button" class="btn-card danger btn-table-action btn-delete-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Delete" aria-label="Delete" onclick="confirmDeleteUser(${u.id}, '${esc(u.username)}', '${esc(u.firstname + ' ' + u.lastname)}')">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
                     `}
                 </div>
@@ -2487,8 +2539,15 @@ function openEditUserModal(userId) {
     document.getElementById('user-form-id').value = user.id;
     document.getElementById('user-form-username').value = user.username;
     document.getElementById('user-form-username').setAttribute('readonly', 'readonly');
-    document.getElementById('user-form-password').value = '';
-    document.getElementById('user-password-label-hint').textContent = '(leave blank to keep current)';
+    const currentPass = user.password || '';
+    const pwdInput = document.getElementById('user-form-password');
+    pwdInput.value = currentPass;
+    pwdInput.setAttribute('type', 'password');
+    resetUserFormPasswordVisibility();
+    if (currentPass && typeof validateUserFormPasswordLive === 'function') {
+        validateUserFormPasswordLive(currentPass);
+    }
+    document.getElementById('user-password-label-hint').textContent = '(leave blank or keep current)';
     document.getElementById('user-form-firstname').value = user.firstname || '';
     document.getElementById('user-form-lastname').value = user.lastname || '';
     document.getElementById('user-form-email').value = user.email || '';
@@ -2593,6 +2652,11 @@ async function submitUserForm() {
         }
     }
 
+    if (firstname.toLowerCase() === lastname.toLowerCase()) {
+        showToast("First Name and Last Name cannot contain the same value ('" + firstname + "')", 'error');
+        return;
+    }
+
     try {
         let currentUserId = userId;
 
@@ -2610,7 +2674,9 @@ async function submitUserForm() {
             currentUserId = data.data.id;
         } else {
             const updatePayload = { user_id: currentUserId, firstname, lastname, email, phone, mobile: phone, suspended };
-            if (password && password.trim().length > 0) {
+            const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
+            const isPasswordUnchanged = (originalUser && originalUser.password && password === originalUser.password);
+            if (password && password.trim().length > 0 && !isPasswordUnchanged) {
                 updatePayload.password = password;
             }
             const res = await fetch('/api/users/update', {
