@@ -769,7 +769,6 @@ function check_wifi_network_integrity(mysqli $mysqli, string $clientIp): array {
 
     // 4. Verify client IP is on the same authorized Wi-Fi subnet
     if (!empty($config['authorized_subnet'])) {
-        // Also allow local loopback and internal docker subnets
         $trustedSubnets = $config['authorized_subnet'] . ',127.0.0.1/32,172.16.0.0/12,172.28.10.0/24';
         if (!is_ip_in_subnet($clientIp, $trustedSubnets)) {
             $response['allowed'] = false;

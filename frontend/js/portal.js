@@ -229,8 +229,53 @@ function formatDateTime(val) {
 
     return `${day} ${month} ${year}, ${timeStr}`;
 }
+function normalizeDobForInput(val) {
+    if (!val) return '';
+    const str = String(val).trim();
+    if (!str || str === '-') return '';
+    const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (ymd) {
+        return `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+    }
+    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmy) {
+        return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    }
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const d = String(parsed.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+    return '';
+}
+function formatDateOnly(val) {
+    if (!val) return '-';
+    const str = String(val).trim();
+    if (!str || str === '-') return '-';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const ymd = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (ymd) {
+        const mIdx = parseInt(ymd[2], 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) {
+            return `${ymd[3].padStart(2, '0')} ${months[mIdx]} ${ymd[1]}`;
+        }
+    }
+    const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmy) {
+        const mIdx = parseInt(dmy[2], 10) - 1;
+        if (mIdx >= 0 && mIdx < 12) {
+            return `${dmy[1].padStart(2, '0')} ${months[mIdx]} ${dmy[3]}`;
+        }
+    }
+    const d = new Date(str);
+    if (isNaN(d.getTime())) return str;
+    return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+}
 window.formatDateTime = formatDateTime;
 window.formatTimeOnly = formatTimeOnly;
+window.formatDateOnly = formatDateOnly;
 
 function refreshAllFormattedTimes() {
     document.querySelectorAll('.ppt-time-val').forEach(el => {
@@ -329,7 +374,6 @@ function renderUserHeader() {
 
 function toggleSettingsMenu(e) {
     if (e) e.stopPropagation();
-    closeAdminQuickActionsMenu();
     const popup = document.getElementById('settings-menu-popup');
     if (popup) popup.classList.toggle('visible');
 }
@@ -339,27 +383,10 @@ function closeSettingsMenu() {
     if (popup) popup.classList.remove('visible');
 }
 
-function toggleAdminQuickActionsMenu(e) {
-    if (e) e.stopPropagation();
-    closeSettingsMenu();
-    const popup = document.getElementById('admin-quick-actions-popup');
-    if (popup) popup.classList.toggle('visible');
-}
-
-function closeAdminQuickActionsMenu() {
-    const popup = document.getElementById('admin-quick-actions-popup');
-    if (popup) popup.classList.remove('visible');
-}
-
 document.addEventListener('click', (e) => {
     const userWrapper = document.getElementById('settings-trigger')?.closest('.settings-dropdown-wrapper');
-    const adminWrapper = document.getElementById('admin-settings-wrapper');
-    
     if (userWrapper && !userWrapper.contains(e.target)) {
         closeSettingsMenu();
-    }
-    if (adminWrapper && !adminWrapper.contains(e.target)) {
-        closeAdminQuickActionsMenu();
     }
 });
 
@@ -367,19 +394,13 @@ function applyRoleUI() {
     const canEdit = currentUser.can_edit;
     const isInstAdmin = currentUser.role === 'instituteadmin';
 
-    // Show top-right Settings button for editors
-    if (canEdit) {
-        const adminWrapper = document.getElementById('admin-settings-wrapper');
-        if (adminWrapper) adminWrapper.style.display = 'inline-block';
-    }
-
-    // Show user management options and commander portrait upload exclusively for institute admin
+    // Show user management tabs, Wi-Fi Air-Gap Security menu item, and commander portrait upload exclusively for institute admin
     if (isInstAdmin) {
         document.querySelectorAll('.tab-admin-only, .menu-admin-only').forEach(el => el.style.display = '');
-        const quickUsersBtn = document.getElementById('popup-quick-manage-users');
-        if (quickUsersBtn) quickUsersBtn.style.display = 'flex';
         const addCourseBtnWrapper = document.getElementById('inst-add-course-btn-wrapper');
         if (addCourseBtnWrapper) addCourseBtnWrapper.style.display = 'block';
+        const addCatBtnWrapper = document.getElementById('inst-add-category-btn-wrapper');
+        if (addCatBtnWrapper) addCatBtnWrapper.style.display = 'block';
     }
 
     // Unified Image Management icon (Add & Delete) for Previous & Current Commanders (Institute Admin only)
@@ -499,7 +520,7 @@ function updateBreadcrumb(tabId) {
     const names = {
         'home': 'Home Portal Overview',
         'dashboard': 'Dashboard Overview',
-        'courses': 'My Assigned Courses',
+        'courses': 'Course Setup',
         'classroom': 'Classroom Player & Content',
         'users': 'User Management & Batches'
     };
@@ -509,14 +530,84 @@ function updateBreadcrumb(tabId) {
 // ============================================================
 // FILTERS
 // ============================================================
+let currentCoursesViewMode = localStorage.getItem('courses_view_mode') || 'grid';
+
 function setupFilters() {
-    document.querySelectorAll('.pill-btn').forEach(pill => {
-        pill.addEventListener('click', () => {
-            document.querySelectorAll('.pill-btn').forEach(p => p.classList.remove('active'));
-            pill.classList.add('active');
-            renderCourses(pill.dataset.filter);
+    const courseSelect = document.getElementById('courses-filter-select');
+    if (courseSelect) {
+        courseSelect.addEventListener('change', () => {
+            applyCourseSelectFilter();
         });
-    });
+    }
+    initCoursesViewMode();
+}
+
+function initCoursesViewMode() {
+    setCoursesViewMode(currentCoursesViewMode, false);
+}
+
+function setCoursesViewMode(mode, triggerRender = true) {
+    currentCoursesViewMode = (mode === 'list') ? 'list' : 'grid';
+    try {
+        localStorage.setItem('courses_view_mode', currentCoursesViewMode);
+    } catch (e) { /* ignore storage error */ }
+
+    const gridBtn = document.getElementById('btn-view-grid');
+    const listBtn = document.getElementById('btn-view-list');
+    const gridEl = document.getElementById('courses-grid');
+
+    if (gridBtn && listBtn) {
+        if (currentCoursesViewMode === 'list') {
+            listBtn.classList.add('active');
+            listBtn.setAttribute('aria-pressed', 'true');
+            gridBtn.classList.remove('active');
+            gridBtn.setAttribute('aria-pressed', 'false');
+        } else {
+            gridBtn.classList.add('active');
+            gridBtn.setAttribute('aria-pressed', 'true');
+            listBtn.classList.remove('active');
+            listBtn.setAttribute('aria-pressed', 'false');
+        }
+    }
+
+    if (gridEl) {
+        if (currentCoursesViewMode === 'list') {
+            gridEl.classList.add('courses-list-mode');
+        } else {
+            gridEl.classList.remove('courses-list-mode');
+        }
+    }
+
+    if (triggerRender) {
+        const filterSel = document.getElementById('courses-filter-select');
+        const currentFilter = filterSel ? filterSel.value : 'all';
+        renderCourses(currentFilter);
+    }
+}
+
+function applyCourseSelectFilter() {
+    const sel = document.getElementById('courses-filter-select');
+    if (!sel) return;
+    const val = sel.value;
+    coursesCurrentPage = 1;
+    renderCourses(val);
+    const rmBtn = document.getElementById('btn-remove-course-filters');
+    if (rmBtn) {
+        rmBtn.style.display = (val !== 'all') ? 'inline-block' : 'none';
+    }
+}
+
+function resetCourseSelectFilter() {
+    const sel = document.getElementById('courses-filter-select');
+    if (sel) {
+        sel.value = 'all';
+    }
+    coursesCurrentPage = 1;
+    renderCourses('all');
+    const rmBtn = document.getElementById('btn-remove-course-filters');
+    if (rmBtn) {
+        rmBtn.style.display = 'none';
+    }
 }
 
 // ============================================================
@@ -553,16 +644,157 @@ async function loadDashboardData() {
 }
 
 // ============================================================
-// COURSES
+// COURSES & CATEGORIES
 // ============================================================
+let courseCategories = [];
+
+async function loadCategories() {
+    try {
+        const res = await fetch('/api/categories');
+        const data = await res.json();
+        if (data.status === 'success' && Array.isArray(data.data)) {
+            courseCategories = data.data;
+            populateCategoryDropdowns();
+        }
+    } catch (e) {
+        console.warn('Failed to load categories:', e);
+    }
+}
+
+function populateCategoryDropdowns() {
+    // 1. Update Courses Filter Dropdown (#courses-filter-select)
+    const filterSelect = document.getElementById('courses-filter-select');
+    if (filterSelect) {
+        const currentVal = filterSelect.value || 'all';
+        let html = '<option value="all">All Courses</option>';
+        courseCategories.forEach(cat => {
+            if (cat.id == 1 && cat.name === 'Category 1') return;
+            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
+
+            let val = String(cat.id);
+            if ((cat.idnumber || '').includes('MED') || cat.name.toLowerCase().includes('medical')) val = 'med';
+            else if ((cat.idnumber || '').includes('NUR') || cat.name.toLowerCase().includes('nursing')) val = 'nur';
+            else if ((cat.idnumber || '').includes('NT') || cat.name.toLowerCase().includes('non-technical')) val = 'nt';
+
+            html += `<option value="${val}">${esc(cat.name)}</option>`;
+        });
+        filterSelect.innerHTML = html;
+        if (filterSelect.querySelector(`option[value="${currentVal}"]`)) {
+            filterSelect.value = currentVal;
+        } else {
+            filterSelect.value = 'all';
+        }
+    }
+
+    // 2. Update Add Course Modal Category Select (#add-course-category)
+    const addCatSelect = document.getElementById('add-course-category');
+    if (addCatSelect) {
+        let html = '';
+        courseCategories.forEach(cat => {
+            if (cat.id == 1 && cat.name === 'Category 1') return;
+            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
+            html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
+        });
+        if (html) addCatSelect.innerHTML = html;
+    }
+
+    // 3. Update Edit Course Modal Category Select (#edit-course-category)
+    const editCatSelect = document.getElementById('edit-course-category');
+    if (editCatSelect) {
+        let html = '';
+        courseCategories.forEach(cat => {
+            if (cat.id == 1 && cat.name === 'Category 1') return;
+            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
+            html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
+        });
+        if (html) editCatSelect.innerHTML = html;
+    }
+
+    // 4. Update Add Category Parent Select (#add-category-parent)
+    const parentSelect = document.getElementById('add-category-parent');
+    if (parentSelect) {
+        let html = '<option value="2">Officers Training College (OTC)</option><option value="0">Root Category</option>';
+        courseCategories.forEach(cat => {
+            if (cat.id != 2 && cat.parent == 0) {
+                html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
+            }
+        });
+        parentSelect.innerHTML = html;
+    }
+}
+
+function openAddCategoryModal() {
+    const nameInput = document.getElementById('add-category-name');
+    const codeInput = document.getElementById('add-category-code');
+    const descInput = document.getElementById('add-category-desc');
+    const parentSelect = document.getElementById('add-category-parent');
+    if (nameInput) nameInput.value = '';
+    if (codeInput) codeInput.value = '';
+    if (descInput) descInput.value = '';
+    if (parentSelect) parentSelect.value = '2';
+    const modal = document.getElementById('modal-add-category');
+    if (modal) modal.classList.add('visible');
+    setTimeout(() => { if (nameInput) nameInput.focus(); }, 100);
+}
+
+async function submitAddCategory() {
+    const nameInput = document.getElementById('add-category-name');
+    const codeInput = document.getElementById('add-category-code');
+    const descInput = document.getElementById('add-category-desc');
+    const parentSelect = document.getElementById('add-category-parent');
+    const submitBtn = document.getElementById('btn-submit-add-category');
+
+    const name = nameInput ? nameInput.value.trim() : '';
+    const code = codeInput ? codeInput.value.trim() : '';
+    const description = descInput ? descInput.value.trim() : '';
+    const parent = parentSelect ? parseInt(parentSelect.value) : 2;
+
+    if (!name) {
+        showToast('Please enter a Category Name', 'error');
+        if (nameInput) nameInput.focus();
+        return;
+    }
+
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating...';
+    }
+
+    try {
+        const res = await fetch('/api/categories/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, idnumber: code, description, parent })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(`Category "${name}" created successfully`, 'success');
+            closeModal('modal-add-category');
+            await loadCategories();
+            await loadCourses();
+        } else {
+            showToast(data.message || 'Failed to create category', 'error');
+        }
+    } catch (err) {
+        showToast('Network error while creating category', 'error');
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create Category';
+        }
+    }
+}
+
 async function loadCourses() {
     try {
+        await loadCategories();
         const res = await fetch('/api/courses');
         const data = await res.json();
         if (data.status === 'success') {
             courses = data.data;
             renderDashboardMockupGrid();
-            renderCourses('all');
+            const filterSel = document.getElementById('courses-filter-select');
+            renderCourses(filterSel ? filterSel.value : 'all');
         }
     } catch (e) {
         console.warn('Failed to load courses:', e);
@@ -575,87 +807,74 @@ function renderDashboardMockupGrid() {
     grid.innerHTML = '';
 
     const isStudent = currentUser && currentUser.role === 'student';
+    const isCourseAdmin = currentUser && currentUser.role === 'courseadmin';
     const countEl = document.getElementById('dashboard-batches-count');
+
+    // Filter courses for student or course admin to their assigned courses
+    const userAssignedIds = (isStudent || isCourseAdmin)
+        ? ((currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
+            ? currentUser.assigned_courses.map(Number)
+            : (currentUser.enrolled_courses || []).map(c => Number(c.id)))
+        : null;
+
+    const displayCourses = userAssignedIds
+        ? courses.filter(c => userAssignedIds.includes(Number(c.id)))
+        : courses;
+
     if (countEl) {
-        if (isStudent) {
-            countEl.textContent = `${courses.length} ASSIGNED BATCHES`;
+        if (isStudent || isCourseAdmin) {
+            countEl.textContent = `${displayCourses.length} ASSIGNED ${displayCourses.length === 1 ? 'BATCH' : 'BATCHES'}`;
         } else {
-            countEl.textContent = `${courses.length} TOTAL BATCHES REGISTERED`;
+            countEl.textContent = `${displayCourses.length} TOTAL BATCHES REGISTERED`;
         }
     }
 
-    if (courses.length === 0) {
+    if (displayCourses.length === 0) {
         grid.innerHTML = `
             <div style="grid-column: 1 / -1; text-align: center; padding: 3rem 1.5rem; background: var(--bg-card); border: 1px dashed var(--border-subtle); border-radius: 12px; color: var(--text-muted);">
-                <div style="font-weight: 600; font-size: 0.95rem; color: var(--text-main); margin-bottom: 0.35rem;">No Assigned Batches</div>
-                <div style="font-size: 0.85rem;">You do not have any course batches assigned to your account yet.</div>
+                <div style="font-weight: 600; font-size: 0.95rem; color: var(--text-main); margin-bottom: 0.35rem;">No Active Batches</div>
+                <div style="font-size: 0.85rem;">There are no active training batches currently registered in your dashboard.</div>
             </div>
         `;
         return;
     }
 
-    const instructors = [
-        { name: 'Col Rajesh Mehta', role: 'Lead Instructor', initials: 'RM' },
-        { name: 'Lt Col A Sharma', role: 'Chief Educator', initials: 'AS' },
-        { name: 'Maj V K Patel', role: 'Senior Instructor', initials: 'VP' },
-        { name: 'Col S K Singh', role: 'Course Administrator', initials: 'SS' }
-    ];
-
-    courses.forEach((c, index) => {
-        const enrolledCount = (parseInt(c.id) * 7 + 3) % 35 + 2;
-        const progress = ((parseInt(c.id) * 19 + 25) % 65) + 25;
-        const educator = instructors[index % instructors.length];
+    displayCourses.forEach((c) => {
+        const enrolledCount = c.enrolled_count !== undefined ? c.enrolled_count : 0;
+        const educator = {
+            name: (c.educator_name && c.educator_name !== 'Directing Staff') ? c.educator_name : 'Not Assigned',
+            role: (c.educator_role && c.educator_role !== 'Unassigned') ? c.educator_role : 'Course Admin',
+            initials: (c.educator_initials && c.educator_initials !== 'DS') ? c.educator_initials : 'CA'
+        };
         const deptName = c.category_name || 'Officers Training College';
-        const sessionYear = `SESSION 2026-27`;
 
         let cadre = 'med';
-        let cadreLabel = 'Medical Officers';
-        let cadreIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M5 7h14M8 12h8M6 17h12"/></svg>`;
-
         const catCode = (c.category_code || '').toUpperCase();
         const catName = (c.category_name || '').toLowerCase();
         const fullName = (c.fullname || '').toLowerCase();
 
         if (catCode.includes('NUR') || catName.includes('nurs') || fullName.includes('nursing')) {
             cadre = 'nur';
-            cadreLabel = 'Nursing Officers';
-            cadreIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>`;
         } else if (catCode.includes('NT') || catName.includes('non-tech') || fullName.includes('non-tech')) {
             cadre = 'nt';
-            cadreLabel = 'Non-Technical';
-            cadreIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
         }
 
-        const shortCode = esc(c.shortname || 'COURSE');
+        const courseDisplayTitle = (c.shortname && !c.fullname.toLowerCase().startsWith(c.shortname.toLowerCase()))
+            ? `${c.shortname} - ${c.fullname}`
+            : c.fullname;
 
         const card = document.createElement('div');
         card.className = `mockup-course-card cadre-${cadre}`;
         card.innerHTML = `
             <div class="mockup-card-accent-bar"></div>
-            <div class="mockup-card-header">
-                <span class="mockup-code-pill cadre-${cadre}">${shortCode}</span>
-            </div>
 
             <div class="mockup-card-title-section">
-                <h3 class="mockup-card-title" title="${esc(c.fullname)}">${esc(c.fullname)}</h3>
+                <h3 class="mockup-card-title" title="${esc(courseDisplayTitle)}">${esc(courseDisplayTitle)}</h3>
                 <div class="mockup-meta-row">
                     <span class="mockup-meta-item">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                        ${esc(sessionYear)}
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                        ${esc(deptName)}
                     </span>
-                </div>
-            </div>
-
-            <div class="mockup-inst-overview cadre-${cadre}">
-                <div class="inst-overview-header">
-                    <span class="inst-tag">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
-                        TRAINING OVERVIEW
-                    </span>
-                    <span class="inst-progress-percent">${progress}% COMPLETED</span>
-                </div>
-                <div class="inst-progress-bar">
-                    <div class="inst-progress-fill" style="width: ${progress}%;"></div>
                 </div>
             </div>
 
@@ -667,16 +886,16 @@ function renderDashboardMockupGrid() {
                     </div>
                     <div class="mockup-stat-val-group">
                         <span class="mockup-stat-val-num">${enrolledCount}</span>
-                        <span class="mockup-stat-val-text">OFFICERS</span>
+                        <span class="mockup-stat-val-text">${enrolledCount === 1 ? 'OFFICER' : 'OFFICERS'}</span>
                     </div>
                 </div>
                 <div class="mockup-stat-col mockup-educator-col">
                     <div class="mockup-stat-lbl">
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                        DIRECTING STAFF
+                        COURSE ADMIN
                     </div>
                     <div class="mockup-educator-wrap">
-                        <div class="mockup-avatar-badge cadre-${cadre}">${educator.initials}</div>
+                        <div class="mockup-avatar-badge cadre-${cadre}">${esc(educator.initials)}</div>
                         <div class="mockup-educator-info">
                             <div class="mockup-educator-name" title="${esc(educator.name)}">${esc(educator.name)}</div>
                             <div class="mockup-educator-role">${esc(educator.role)}</div>
@@ -685,17 +904,343 @@ function renderDashboardMockupGrid() {
                 </div>
             </div>
 
-            <button class="btn-mockup-console cadre-${cadre}" onclick="openClassroom(${c.id})">
-                <span>Class Console</span>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
+            <button type="button" class="btn-mockup-console cadre-${cadre}" onclick="openCourseEnrolledModal(${c.id})">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                <span>Enrolled</span>
             </button>
         `;
         grid.appendChild(card);
     });
 }
 
+let activeEnrolledCourseId = 0;
+let activeEnrolledCourseDisplayTitle = '';
+let activeEnrolledCourseCanEdit = false;
+let activeEnrolledAvailableStudents = [];
+let selectedCourseStudentFile = null;
+
+async function openCourseEnrolledModal(courseId) {
+    const modal = document.getElementById('modal-course-enrolled');
+    const titleEl = document.getElementById('modal-course-enrolled-title');
+    const tbody = document.getElementById('course-enrolled-table-body');
+    const addBtn = document.getElementById('btn-open-add-course-student');
+    const actionTh = document.getElementById('course-enrolled-action-th');
+    if (!modal || !tbody) return;
+
+    activeEnrolledCourseId = parseInt(courseId, 10);
+    const course = courses.find(c => parseInt(c.id, 10) === activeEnrolledCourseId);
+    activeEnrolledCourseCanEdit = !!(course && course.can_edit) || (currentUser && currentUser.role === 'instituteadmin');
+    activeEnrolledCourseDisplayTitle = course
+        ? ((course.shortname && !course.fullname.toLowerCase().startsWith(course.shortname.toLowerCase()))
+            ? `${course.shortname} - ${course.fullname}`
+            : course.fullname)
+        : 'Course';
+
+    if (titleEl) {
+        const span = titleEl.querySelector('span');
+        if (span) span.textContent = `Enrolled Students — ${activeEnrolledCourseDisplayTitle}`;
+    }
+
+    if (addBtn) {
+        addBtn.style.display = activeEnrolledCourseCanEdit ? 'inline-flex' : 'none';
+    }
+    if (actionTh) {
+        actionTh.style.display = activeEnrolledCourseCanEdit ? '' : 'none';
+    }
+
+    const colSpan = activeEnrolledCourseCanEdit ? 5 : 4;
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; padding: 1.5rem; color: var(--text-muted);">Loading enrolled students...</td></tr>`;
+    modal.classList.add('visible');
+
+    await refreshCourseEnrolledModal();
+}
+window.openCourseEnrolledModal = openCourseEnrolledModal;
+
+async function refreshCourseEnrolledModal() {
+    const tbody = document.getElementById('course-enrolled-table-body');
+    if (!tbody || !activeEnrolledCourseId) return;
+
+    const colSpan = activeEnrolledCourseCanEdit ? 5 : 4;
+    try {
+        const res = await fetch(`/api/course-enrolled?course_id=${encodeURIComponent(activeEnrolledCourseId)}`);
+        const json = await res.json();
+        if (json.status !== 'success') {
+            tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; padding: 1.5rem; color: #f87171;">${esc(json.message || 'Failed to load enrolled students')}</td></tr>`;
+            return;
+        }
+        const list = Array.isArray(json.data) ? json.data : [];
+        activeEnrolledAvailableStudents = Array.isArray(json.available_students) ? json.available_students : [];
+
+        if (list.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; padding: 1.5rem; color: var(--text-muted);">No students assigned to this course yet.</td></tr>`;
+            return;
+        }
+        tbody.innerHTML = list.map(u => {
+            const fullName = `${u.firstname || ''} ${u.lastname || ''}`.trim();
+            const statusHtml = u.suspended == 1
+                ? `<span class="badge-status-suspended"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444;"></span>Deactive</span>`
+                : `<span class="badge-status-active"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#22c55e;"></span>Active</span>`;
+            const actionCell = activeEnrolledCourseCanEdit ? `
+                <td style="text-align: right;">
+                    <button type="button" class="btn-card danger btn-table-action" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Delete Student from Course" aria-label="Delete Student" onclick="confirmRemoveCourseStudent(${u.id}, '${esc(u.username)}', '${esc(fullName)}')">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                    </button>
+                </td>` : '';
+            return `
+                <tr>
+                    <td><code>${esc(u.username)}</code></td>
+                    <td style="font-weight: 600;">${esc(fullName)}</td>
+                    <td>${esc(u.email || '-')}</td>
+                    <td>${statusHtml}</td>
+                    ${actionCell}
+                </tr>
+            `;
+        }).join('');
+    } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; padding: 1.5rem; color: #f87171;">Error loading enrolled students: ${esc(e.message)}</td></tr>`;
+    }
+}
+
+function openAddCourseStudentModal() {
+    if (!activeEnrolledCourseId) return;
+    const modal = document.getElementById('modal-add-course-student');
+    const courseNameEl = document.getElementById('add-course-student-course-name');
+    const selectEl = document.getElementById('course-add-student-select');
+    const statusBox = document.getElementById('course-add-student-status');
+    if (!modal || !selectEl) return;
+
+    if (courseNameEl) {
+        courseNameEl.textContent = `Target Course: ${activeEnrolledCourseDisplayTitle}`;
+    }
+
+    let optionsHtml = '<option value="">-- Select Student --</option>';
+    activeEnrolledAvailableStudents.forEach(s => {
+        const name = `${s.firstname || ''} ${s.lastname || ''}`.trim();
+        optionsHtml += `<option value="${s.id}">${esc(name)} (${esc(s.username)})</option>`;
+    });
+    selectEl.innerHTML = optionsHtml;
+    selectEl.value = '';
+
+    clearCourseStudentFile();
+    if (statusBox) {
+        statusBox.style.display = 'none';
+        statusBox.innerHTML = '';
+    }
+    modal.classList.add('visible');
+}
+window.openAddCourseStudentModal = openAddCourseStudentModal;
+
+function handleCourseStudentFileSelect(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!['csv', 'xlsx', 'xls', 'tsv', 'txt'].includes(ext)) {
+        showToast('Please select a valid .csv, .xlsx, or .tsv file', 'error');
+        clearCourseStudentFile();
+        return;
+    }
+    selectedCourseStudentFile = file;
+    const promptEl = document.getElementById('course-student-file-prompt');
+    const infoEl = document.getElementById('course-student-file-info');
+    const nameEl = document.getElementById('course-student-file-name');
+    if (promptEl) promptEl.style.display = 'none';
+    if (infoEl) infoEl.style.display = 'flex';
+    if (nameEl) nameEl.textContent = file.name;
+}
+window.handleCourseStudentFileSelect = handleCourseStudentFileSelect;
+
+function clearCourseStudentFile() {
+    selectedCourseStudentFile = null;
+    const input = document.getElementById('course-add-student-file');
+    if (input) input.value = '';
+    const promptEl = document.getElementById('course-student-file-prompt');
+    const infoEl = document.getElementById('course-student-file-info');
+    if (promptEl) promptEl.style.display = 'block';
+    if (infoEl) infoEl.style.display = 'none';
+}
+window.clearCourseStudentFile = clearCourseStudentFile;
+
+function downloadSampleCourseStudentsCsv() {
+    const csv = "username\nstudent.officer\n";
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'course_students_usernames.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+window.downloadSampleCourseStudentsCsv = downloadSampleCourseStudentsCsv;
+
+async function submitAddCourseStudent() {
+    const selectEl = document.getElementById('course-add-student-select');
+    const statusBox = document.getElementById('course-add-student-status');
+    const submitBtn = document.getElementById('btn-submit-course-add-student');
+    const selectedUserId = selectEl ? parseInt(selectEl.value, 10) : 0;
+
+    if ((!selectedUserId || isNaN(selectedUserId)) && !selectedCourseStudentFile) {
+        showToast('Please select a student or choose a CSV/Excel file', 'error');
+        return;
+    }
+
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Submitting...';
+    }
+    if (statusBox) {
+        statusBox.style.display = 'none';
+        statusBox.innerHTML = '';
+    }
+
+    const activeCsrfToken = (typeof csrfToken !== 'undefined' && csrfToken) ? csrfToken : (sessionStorage.getItem('ek_csrf_token') || '');
+    const messages = [];
+    let hasFatalError = false;
+
+    try {
+        if (selectedUserId > 0) {
+            const res = await fetch('/api/course-enrolled-add', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': activeCsrfToken
+                },
+                body: JSON.stringify({
+                    course_id: activeEnrolledCourseId,
+                    user_id: selectedUserId,
+                    csrf_token: activeCsrfToken
+                })
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                messages.push(data.message || 'Student assigned to course');
+            } else {
+                hasFatalError = true;
+                messages.push(data.message || 'Failed to assign selected student');
+            }
+        }
+
+        if (selectedCourseStudentFile) {
+            const formData = new FormData();
+            formData.append('course_id', String(activeEnrolledCourseId));
+            formData.append('file', selectedCourseStudentFile);
+            if (activeCsrfToken) formData.append('csrf_token', activeCsrfToken);
+
+            const res = await fetch('/api/course-enrolled-bulk', {
+                method: 'POST',
+                headers: activeCsrfToken ? { 'X-CSRF-Token': activeCsrfToken } : {},
+                body: formData
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                messages.push(data.message || 'File import completed');
+                const errs = data.data && Array.isArray(data.data.errors) ? data.data.errors : [];
+                if (errs.length > 0 && statusBox) {
+                    statusBox.style.display = 'block';
+                    statusBox.style.background = 'rgba(245, 158, 11, 0.14)';
+                    statusBox.style.border = '1px solid rgba(245, 158, 11, 0.35)';
+                    statusBox.style.color = 'var(--text-main)';
+                    statusBox.innerHTML = `<div style="font-weight:700; margin-bottom:0.25rem;">${esc(data.message)}</div>` +
+                        errs.map(e => `<div style="font-size:0.78rem; color:#f87171;">• Row ${esc(e.row)}: ${esc(e.error)}</div>`).join('');
+                    hasFatalError = true; // Keep popup open so admin can review skipped/not-found rows
+                }
+            } else {
+                hasFatalError = true;
+                if (statusBox) {
+                    statusBox.style.display = 'block';
+                    statusBox.style.background = 'rgba(239, 68, 68, 0.14)';
+                    statusBox.style.border = '1px solid rgba(239, 68, 68, 0.35)';
+                    statusBox.style.color = '#f87171';
+                    statusBox.textContent = data.message || 'Bulk import failed';
+                }
+                messages.push(data.message || 'Bulk import failed');
+            }
+        }
+
+        await refreshCourseEnrolledModal();
+        await loadCourses();
+
+        if (!hasFatalError) {
+            showToast(messages.join(' • ') || 'Students assigned successfully', 'success');
+            closeModal('modal-add-course-student');
+        } else if (messages.length > 0) {
+            showToast(messages[0], 'warning');
+        }
+    } catch (e) {
+        showToast('Connection error: ' + e.message, 'error');
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Submit';
+        }
+    }
+}
+window.submitAddCourseStudent = submitAddCourseStudent;
+
+function confirmRemoveCourseStudent(userId, username, fullName) {
+    document.getElementById('remove-course-student-userid').value = userId;
+    document.getElementById('remove-course-student-display').textContent = fullName ? `${fullName} (${username})` : username;
+    document.getElementById('modal-remove-course-student-confirm').classList.add('visible');
+}
+window.confirmRemoveCourseStudent = confirmRemoveCourseStudent;
+
+async function submitRemoveCourseStudent() {
+    const userId = parseInt(document.getElementById('remove-course-student-userid').value, 10);
+    if (!userId || !activeEnrolledCourseId) return;
+
+    const btn = document.getElementById('btn-confirm-remove-course-student');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Removing...';
+    }
+    const activeCsrfToken = (typeof csrfToken !== 'undefined' && csrfToken) ? csrfToken : (sessionStorage.getItem('ek_csrf_token') || '');
+    try {
+        const res = await fetch('/api/course-enrolled-remove', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': activeCsrfToken
+            },
+            body: JSON.stringify({
+                course_id: activeEnrolledCourseId,
+                user_id: userId,
+                csrf_token: activeCsrfToken
+            })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(data.message || 'Student removed from course', 'success');
+            closeModal('modal-remove-course-student-confirm');
+            await refreshCourseEnrolledModal();
+            await loadCourses();
+        } else {
+            showToast(data.message || 'Failed to remove student', 'error');
+        }
+    } catch (e) {
+        showToast('Connection error: ' + e.message, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Remove';
+        }
+    }
+}
+window.submitRemoveCourseStudent = submitRemoveCourseStudent;
+
+let coursesCurrentPage = 1;
+const coursesPageSize = 20;
+
+function changeCoursesPage(newPage) {
+    coursesCurrentPage = newPage;
+    const filterSel = document.getElementById('courses-filter-select');
+    renderCourses(filterSel ? filterSel.value : 'all');
+}
+window.changeCoursesPage = changeCoursesPage;
+
 function renderCourses(filter) {
     const grid = document.getElementById('courses-grid');
+    const paginationContainer = document.getElementById('courses-pagination-container');
     if (!grid) return;
     grid.innerHTML = '';
 
@@ -711,13 +1256,15 @@ function renderCourses(filter) {
             return false;
         }
         if (filter === 'all') return true;
-        if (filter === 'med') return (c.category_code || '').includes('MED');
-        if (filter === 'nur') return (c.category_code || '').includes('NUR');
-        if (filter === 'nt') return (c.category_code || '').includes('NT');
-        return true;
+        if (filter === 'med') return (c.category_code || '').includes('MED') || (c.category_name || '').toLowerCase().includes('medical');
+        if (filter === 'nur') return (c.category_code || '').includes('NUR') || (c.category_name || '').toLowerCase().includes('nursing');
+        if (filter === 'nt') return (c.category_code || '').includes('NT') || (c.category_name || '').toLowerCase().includes('non-technical');
+        if (String(c.category) === String(filter) || String(c.category_id) === String(filter) || (c.category_code && c.category_code.toLowerCase() === String(filter).toLowerCase())) return true;
+        return false;
     });
 
     if (filtered.length === 0) {
+        if (paginationContainer) paginationContainer.innerHTML = '';
         grid.innerHTML = `
             <div style="grid-column: 1 / -1; text-align: center; padding: 3.5rem 1.5rem; background: var(--bg-card); border: 1px dashed var(--border-subtle); border-radius: 12px; color: var(--text-muted);">
                 <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="margin-bottom: 0.75rem; opacity: 0.5;"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
@@ -734,37 +1281,107 @@ function renderCourses(filter) {
         return;
     }
 
-    filtered.forEach(c => {
+    if (currentCoursesViewMode === 'list') {
+        grid.classList.add('courses-list-mode');
+    } else {
+        grid.classList.remove('courses-list-mode');
+    }
+
+    const totalCourses = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(totalCourses / coursesPageSize));
+    if (coursesCurrentPage > totalPages) coursesCurrentPage = totalPages;
+    if (coursesCurrentPage < 1) coursesCurrentPage = 1;
+
+    const startIndex = (coursesCurrentPage - 1) * coursesPageSize;
+    const endIndex = Math.min(startIndex + coursesPageSize, totalCourses);
+    const pageCourses = filtered.slice(startIndex, endIndex);
+
+    pageCourses.forEach(c => {
         let typeClass = 'med';
         if ((c.category_code || '').includes('NUR')) typeClass = 'nur';
         if ((c.category_code || '').includes('NT')) typeClass = 'nt';
 
         const canEdit = c.can_edit;
-        const isInstAdmin = currentUser && currentUser.role === 'instituteadmin';
+        const openBtnLabel = (currentUser && currentUser.role === 'student') ? 'View Course' : 'Open Course';
+        const openIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 1-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>`;
+        const editIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>`;
+
+        // Format course name as "[Course Code] - [Course Name]" (e.g. "MOBC - Medical Basic Course")
+        const courseDisplayTitle = (c.shortname && !c.fullname.toLowerCase().startsWith(c.shortname.toLowerCase()))
+            ? `${c.shortname} - ${c.fullname}`
+            : c.fullname;
+
+        // Active (Green) or Deactive (Red) status indicator
+        const isActive = (c.visible === undefined || parseInt(c.visible) === 1);
+        const statusClass = isActive ? 'status-active' : 'status-deactive';
 
         const card = document.createElement('div');
-        card.className = 'course-card ' + typeClass;
-        card.innerHTML = `
-            <div class="course-header">
-                <span class="course-badge ${typeClass}">${esc(c.shortname)}</span>
-                <span class="course-category-tag">${esc(c.category_name || '')}</span>
-            </div>
-            <h3 class="course-title">${esc(c.fullname)}</h3>
-            <div class="course-meta">
-                <span>${esc(c.summary || 'Officer training course')}</span>
-            </div>
-            <div class="course-progress-section">
-                <div class="card-actions">
-                    <button class="btn-card primary" onclick="openClassroom(${c.id})">
-                        ${currentUser.role === 'student' ? 'View Course' : 'Open Course'}
-                    </button>
-                    ${canEdit ? `<button class="btn-card" onclick="openEditCourseModal(${c.id})">✏ Edit</button>` : ''}
-                    ${isInstAdmin ? `<button class="btn-card danger" style="color:#ef4444; border-color:rgba(239,68,68,0.4);" onclick="openDeleteCourseModal(${c.id}, '${escJs(c.fullname)}')">🗑 Delete</button>` : ''}
+        card.className = `course-card ${typeClass} ${statusClass}`;
+
+        if (currentCoursesViewMode === 'list') {
+            card.innerHTML = `
+                <div class="course-card-main-info">
+                    <div class="course-header" style="justify-content: flex-start; margin-bottom: 0.2rem;">
+                        <span class="course-category-tag" style="margin-left: 0;">${esc(c.category_name || '')}</span>
+                    </div>
+                    <h3 class="course-title" style="margin-bottom: 0.25rem;">${esc(courseDisplayTitle)}</h3>
+                    <div class="course-meta" style="margin-bottom: 0;">
+                        <span>${esc(c.summary || 'Officer training course')}</span>
+                    </div>
                 </div>
-            </div>
-        `;
+                <div class="course-progress-section" style="padding-top: 0; margin-top: 0; border-top: none;">
+                    <div class="card-actions">
+                        <button class="btn-card primary" onclick="openClassroom(${c.id})" title="${openBtnLabel}">
+                            ${openIconSvg}
+                            <span>${openBtnLabel}</span>
+                        </button>
+                        ${canEdit ? `
+                        <button class="btn-card" onclick="openEditCourseModal(${c.id})" title="Edit Course Details">
+                            ${editIconSvg}
+                            <span>Edit</span>
+                        </button>` : ''}
+                    </div>
+                </div>
+            `;
+        } else {
+            card.innerHTML = `
+                <div class="course-header" style="justify-content: flex-end;">
+                    <span class="course-category-tag">${esc(c.category_name || '')}</span>
+                </div>
+                <h3 class="course-title">${esc(courseDisplayTitle)}</h3>
+                <div class="course-meta">
+                    <span>${esc(c.summary || 'Officer training course')}</span>
+                </div>
+                <div class="course-progress-section">
+                    <div class="card-actions">
+                        <button class="btn-card primary" onclick="openClassroom(${c.id})" title="${openBtnLabel}">
+                            ${openIconSvg}
+                            <span>${openBtnLabel}</span>
+                        </button>
+                        ${canEdit ? `
+                        <button class="btn-card" onclick="openEditCourseModal(${c.id})" title="Edit Course Details">
+                            ${editIconSvg}
+                            <span>Edit</span>
+                        </button>` : ''}
+                    </div>
+                </div>
+            `;
+        }
         grid.appendChild(card);
     });
+
+    if (paginationContainer) {
+        paginationContainer.innerHTML = buildPaginationBarHtml({
+            currentPage: coursesCurrentPage,
+            totalItems: totalCourses,
+            pageSize: coursesPageSize,
+            itemSingular: 'course',
+            itemPlural: 'courses',
+            onPageChangeFn: 'changeCoursesPage',
+            barClass: 'courses-pagination-bar',
+            barStyle: 'display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem; padding: 0.75rem 1rem; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; flex-wrap: wrap; gap: 0.75rem;'
+        });
+    }
 }
 
 // ============================================================
@@ -782,9 +1399,13 @@ async function openClassroom(courseId) {
         course = currentUser.enrolled_courses.find(c => parseInt(c.id) === activeCourseId);
     }
     if (course) {
-        document.getElementById('classroom-course-title').textContent =
-            course.shortname + ' - ' + course.fullname;
-        document.getElementById('sidebar-course-name').textContent = course.fullname;
+        const courseDisplayName = course.shortname + ' - ' + course.fullname;
+        const titleEl = document.getElementById('classroom-course-title');
+        if (titleEl) titleEl.textContent = courseDisplayName;
+        const cardHeaderTitle = document.getElementById('classroom-card-header-title');
+        if (cardHeaderTitle) cardHeaderTitle.textContent = courseDisplayName;
+        const sideEl = document.getElementById('sidebar-course-name');
+        if (sideEl) sideEl.textContent = course.fullname;
         const pptSub = document.getElementById('classroom-ppt-subhead');
         if (pptSub) {
             pptSub.textContent = `Tactical instructional slide decks and presentations for ${course.fullname}`;
@@ -825,7 +1446,6 @@ function renderClassroomPlaylist(ppts) {
     ppts.forEach((ppt, idx) => {
         const isPlayingThis = (activePlayingPptId === parseInt(ppt.id));
         const safeTitle = escJs(ppt.title);
-        const slideCnt = parseInt(ppt.slide_count) || 1;
 
         const item = document.createElement('li');
         item.className = 'module-item yt-playlist-item' + (isPlayingThis ? ' active playing' : '');
@@ -834,15 +1454,6 @@ function renderClassroomPlaylist(ppts) {
         item.onclick = () => {
             playPptVideo(ppt.id, safeTitle);
         };
-
-        let mediaTag = '';
-        if (ppt.has_media) {
-            if (ppt.media_type === 'video') {
-                mediaTag = `<span class="yt-badge video" style="font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); font-weight: 600;">Video</span>`;
-            } else if (ppt.media_type === 'audio') {
-                mediaTag = `<span class="yt-badge audio" style="font-size: 0.68rem; padding: 2px 6px; border-radius: 4px; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 600;">Audio</span>`;
-            }
-        }
 
         const iconCol = isPlayingThis 
             ? `<div class="yt-play-icon" style="color: var(--amc-crimson); display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex-shrink: 0; background: rgba(136, 0, 21, 0.2); border-radius: 4px;"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div>`
@@ -854,10 +1465,6 @@ function renderClassroomPlaylist(ppts) {
                 <div style="display: flex; align-items: center; gap: 0.4rem; justify-content: space-between; overflow: hidden; width: 100%;">
                     <span class="module-name" style="font-weight: 600; font-size: 0.88rem; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">${esc(ppt.title)}</span>
                     ${isPlayingThis ? '<span style="font-size: 0.64rem; font-weight: 700; color: var(--amc-crimson); text-transform: uppercase; letter-spacing: 0.5px; flex-shrink: 0; background: rgba(136,0,21,0.15); padding: 1px 5px; border-radius: 3px;">Playing</span>' : ''}
-                </div>
-                <div style="display: flex; align-items: center; gap: 0.45rem; font-size: 0.74rem; color: var(--text-muted); margin-top: 3px; overflow: hidden;">
-                    <span>${slideCnt} ${slideCnt === 1 ? 'Slide' : 'Slides'}</span>
-                    ${mediaTag ? `<span>•</span> ${mediaTag}` : ''}
                 </div>
             </div>
         `;
@@ -1726,11 +2333,16 @@ async function loadCoursePpts(courseId) {
 
         if (data.status === 'success') {
             if (data.course) {
+                const courseDisplayName = `${data.course.shortname} - ${data.course.fullname}`;
                 const titleEl = document.getElementById('classroom-course-title');
+                const cardHeaderTitle = document.getElementById('classroom-card-header-title');
                 const sideEl = document.getElementById('sidebar-course-name');
                 const pptSub = document.getElementById('classroom-ppt-subhead');
-                if (titleEl && (!titleEl.textContent || titleEl.textContent === 'Select a course')) {
-                    titleEl.textContent = `${data.course.shortname} - ${data.course.fullname}`;
+                if (titleEl) {
+                    titleEl.textContent = courseDisplayName;
+                }
+                if (cardHeaderTitle) {
+                    cardHeaderTitle.textContent = courseDisplayName;
                 }
                 if (sideEl && (!sideEl.textContent || sideEl.textContent.includes('Select a course'))) {
                     sideEl.textContent = data.course.fullname;
@@ -1741,14 +2353,15 @@ async function loadCoursePpts(courseId) {
             }
 
             currentLoadedPpts = data.data || [];
+            classroomChaptersCurrentPage = 1;
             if (countBadge) {
-                countBadge.textContent = `${currentLoadedPpts.length} Presentation${currentLoadedPpts.length === 1 ? '' : 's'}`;
+                countBadge.style.display = 'none';
             }
             renderCoursePpts(currentLoadedPpts, data.can_upload);
             renderClassroomPlaylist(currentLoadedPpts);
         } else {
             currentLoadedPpts = [];
-            if (countBadge) countBadge.textContent = '0 Presentations';
+            if (countBadge) countBadge.style.display = 'none';
             renderClassroomPlaylist([]);
             container.innerHTML = `
                 <div style="padding: 1.5rem; text-align: center; color: #ef4444; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; font-size: 0.88rem;">
@@ -1761,7 +2374,7 @@ async function loadCoursePpts(courseId) {
     } catch (e) {
         if (activeCourseId !== courseId) return;
         currentLoadedPpts = [];
-        if (countBadge) countBadge.textContent = '0 Presentations';
+        if (countBadge) countBadge.style.display = 'none';
         container.innerHTML = `
             <div style="padding: 1.5rem; text-align: center; color: #ef4444; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; font-size: 0.88rem;">
                 <div style="font-weight: 600; margin-bottom: 0.35rem;">Connection error</div>
@@ -1773,6 +2386,85 @@ async function loadCoursePpts(courseId) {
         hideGlobalLoader();
     }
 }
+
+let classroomChaptersCurrentPage = 1;
+const classroomChaptersPageSize = 20;
+
+function changeClassroomChapterPage(newPage) {
+    classroomChaptersCurrentPage = newPage;
+    renderCoursePpts(currentLoadedPpts, currentLoadedCanUpload);
+}
+window.changeClassroomChapterPage = changeClassroomChapterPage;
+
+function buildPaginationBarHtml(options) {
+    const {
+        currentPage,
+        totalItems,
+        pageSize,
+        itemSingular,
+        itemPlural,
+        onPageChangeFn,
+        barClass = 'classroom-pagination-bar',
+        barStyle = 'display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem; padding: 0.85rem 0.5rem 0.35rem 0.5rem; flex-wrap: wrap; gap: 0.75rem; border-top: 1px solid var(--border-subtle);'
+    } = options;
+
+    if (!totalItems || totalItems <= 0) return '';
+
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    const startIndex = (safePage - 1) * pageSize;
+    const endIndex = Math.min(startIndex + pageSize, totalItems);
+    const unitLabel = totalItems === 1 ? itemSingular : itemPlural;
+
+    let pageButtons = '';
+    for (let i = 1; i <= totalPages; i++) {
+        pageButtons += `
+            <button type="button" class="btn-card btn-pagination ${i === safePage ? 'active' : ''}" onclick="${onPageChangeFn}(${i})">
+                ${i}
+            </button>
+        `;
+    }
+
+    const paginationControls = `
+        <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+            <button type="button" class="btn-card btn-pagination" ${safePage === 1 ? 'disabled style="opacity: 0.45; cursor: not-allowed;"' : `onclick="${onPageChangeFn}(${safePage - 1})"`}>
+                &laquo; Prev
+            </button>
+            ${pageButtons}
+            <button type="button" class="btn-card btn-pagination" ${safePage === totalPages ? 'disabled style="opacity: 0.45; cursor: not-allowed;"' : `onclick="${onPageChangeFn}(${safePage + 1})"`}>
+                Next &raquo;
+            </button>
+        </div>
+    `;
+
+    return `
+        <div class="${barClass}" style="${barStyle}">
+            <div style="font-size: 0.84rem; color: var(--text-muted);">
+                Showing <span style="font-weight: 700; color: var(--text-main);">${startIndex + 1}-${endIndex}</span> of <span style="font-weight: 700; color: var(--text-main);">${totalItems}</span> ${unitLabel}
+            </div>
+            ${paginationControls}
+        </div>
+    `;
+}
+
+function getChapterStatus(pptId) {
+    try {
+        return localStorage.getItem('chapter_status_' + pptId) || 'not_started';
+    } catch (e) {
+        return 'not_started';
+    }
+}
+
+function changeChapterStatus(pptId, newStatus) {
+    try {
+        localStorage.setItem('chapter_status_' + pptId, newStatus);
+    } catch (e) {}
+    const sel = document.getElementById(`chapter-status-select-${pptId}`);
+    if (sel) {
+        sel.className = `chapter-status-select status-${newStatus}`;
+    }
+}
+window.changeChapterStatus = changeChapterStatus;
 
 function renderCoursePpts(ppts, canUpload) {
     currentLoadedPpts = ppts || [];
@@ -1791,10 +2483,10 @@ function renderCoursePpts(ppts, canUpload) {
             <div style="text-align: center; padding: 2.75rem 1.5rem; background: rgba(255,255,255,0.015); border: 1px dashed var(--border-subtle); border-radius: 10px;">
                 <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--text-dim); margin-bottom: 0.75rem;"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
                 <div style="font-size: 0.95rem; font-weight: 600; color: var(--text-main); margin-bottom: 0.35rem;">
-                    No presentations have been added to this course yet.
+                    No chapters have been added to this course yet.
                 </div>
                 <div style="font-size: 0.82rem; color: var(--text-muted); max-width: 440px; margin: 0 auto; line-height: 1.45;">
-                    ${canUpload ? 'Upload relevant PowerPoint training slide decks (.ppt / .pptx) for this course using the button below.' : 'Presentations and slide decks published by instructors will appear here for download.'}
+                    ${canUpload ? 'Upload relevant PowerPoint training slide decks (.ppt / .pptx) for this course using the button below.' : 'Presentations and chapters published by instructors will appear here.'}
                 </div>
                 ${canUpload ? `
                     <div style="margin-top: 1rem;">
@@ -1809,32 +2501,32 @@ function renderCoursePpts(ppts, canUpload) {
         return;
     }
 
+    const totalChapters = ppts.length;
+    const totalPages = Math.max(1, Math.ceil(totalChapters / classroomChaptersPageSize));
+    if (classroomChaptersCurrentPage > totalPages) classroomChaptersCurrentPage = totalPages;
+    if (classroomChaptersCurrentPage < 1) classroomChaptersCurrentPage = 1;
+
+    const startIndex = (classroomChaptersCurrentPage - 1) * classroomChaptersPageSize;
+    const endIndex = Math.min(startIndex + classroomChaptersPageSize, totalChapters);
+    const pageChapters = ppts.slice(startIndex, endIndex);
+
     let html = `
-        <table class="ppt-table">
+        <table class="ppt-table" style="table-layout: auto; width: 100%;">
             <thead>
                 <tr>
-                    <th style="width: 42%; min-width: 240px; text-align: left;">PPT Name</th>
-                    <th style="width: 16%; min-width: 120px; text-align: left;">Slides</th>
-                    <th style="width: 22%; min-width: 170px; text-align: left;">Upload Date & Time</th>
-                    <th style="width: 20%; min-width: ${canUpload ? '180px' : '110px'}; text-align: left;">Action</th>
+                    <th style="min-width: 220px; text-align: left;">Chapter Name</th>
+                    <th style="width: 170px; min-width: 150px; text-align: left;">Course Status</th>
+                    <th style="width: 180px; min-width: 160px; text-align: left;">Upload Date & Time</th>
+                    <th style="width: 1%; white-space: nowrap; text-align: right; padding-right: 1.25rem;">Action</th>
                 </tr>
             </thead>
             <tbody>
     `;
 
-    ppts.forEach(p => {
+    pageChapters.forEach(p => {
         const isPlayingThis = (activePlayingPptId === parseInt(p.id));
         const safeTitle = escJs(p.title);
-        const slideCnt = parseInt(p.slide_count) || 1;
-
-        let mediaBadge = '';
-        if (p.has_media) {
-            if (p.media_type === 'video') {
-                mediaBadge = `<span class="media-tag video" title="Video Lecture Attached (${esc(p.media_file_size_formatted || '')})"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg> Video</span>`;
-            } else if (p.media_type === 'audio') {
-                mediaBadge = `<span class="media-tag audio" title="Audio Lecture Attached (${esc(p.media_file_size_formatted || '')})"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg> Audio</span>`;
-            }
-        }
+        const chStatus = getChapterStatus(p.id);
 
         html += `
             <tr class="${isPlayingThis ? 'active-playing-row' : ''}">
@@ -1844,15 +2536,15 @@ function renderCoursePpts(ppts, canUpload) {
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color: var(--amc-crimson); flex-shrink: 0;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                             <span style="font-weight: 600; color: var(--text-main); font-size: 0.92rem;">${esc(p.title)}</span>
                         </div>
-                        ${mediaBadge}
                         ${isPlayingThis ? '<span class="playing-pulse-indicator"><span class="playing-dot"></span>PLAYING</span>' : ''}
                     </div>
                 </td>
                 <td style="text-align: left;">
-                    <span class="slide-count-badge">
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
-                        <span>${slideCnt} ${slideCnt === 1 ? 'Slide' : 'Slides'}</span>
-                    </span>
+                    <select id="chapter-status-select-${p.id}" class="chapter-status-select status-${chStatus}" onchange="changeChapterStatus(${p.id}, this.value)">
+                        <option value="not_started" ${chStatus === 'not_started' ? 'selected' : ''}>Not Started</option>
+                        <option value="in_progress" ${chStatus === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                        <option value="complete" ${chStatus === 'complete' ? 'selected' : ''}>Complete</option>
+                    </select>
                 </td>
                 <td style="text-align: left;">
                     <div style="display: flex; align-items: center; gap: 0.45rem; color: var(--text-muted); font-size: 0.84rem;">
@@ -1860,16 +2552,34 @@ function renderCoursePpts(ppts, canUpload) {
                         <span class="ppt-time-val" data-raw-time="${p.timecreated || p.timecreated_formatted}">${esc(formatDateTime(p.timecreated || p.timecreated_formatted))}</span>
                     </div>
                 </td>
-                <td style="text-align: left; white-space: nowrap;">
-                    <div style="display: flex; align-items: center; gap: 0.45rem;">
+                <td style="width: 1%; white-space: nowrap; text-align: right; padding-right: 1.25rem;">
+                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem;">
                         ${canUpload ? `
                         <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${p.id})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit / Update Presentation" aria-label="Edit / Update Presentation">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
                         ` : ''}
-                        <button class="btn-card btn-table-action" onclick="downloadCoursePpt(${p.id})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download" aria-label="Download">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                        </button>
+                        <div class="download-dropdown-wrap">
+                            <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${p.id}" onclick="toggleDownloadDropdown(${p.id}, event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            </button>
+                            <div id="download-dropdown-${p.id}" class="download-dropdown-menu" style="display: none;">
+                                <div class="download-dropdown-header">Download Options</div>
+                                <button type="button" class="download-dropdown-item" onclick="downloadCourseAsset(${p.id}, 'ppt', event)">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
+                                    <span>Download PPT</span>
+                                </button>
+                                <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${p.id}, 'video', event, ${p.has_media ? 'true' : 'false'})">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+                                    <span>Download Video</span>
+                                    ${!p.has_media ? '<span class="download-na-badge">N/A</span>' : ''}
+                                </button>
+                                <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset(${p.id}, 'all', event)">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+                                    <span>Download All Attachments</span>
+                                </button>
+                            </div>
+                        </div>
                         ${canUpload ? `
                         <button class="btn-card danger btn-table-action" onclick="openDeletePptModal(${p.id}, '${safeTitle}')" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: #f87171; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1);" title="Delete" aria-label="Delete">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
@@ -1885,6 +2595,17 @@ function renderCoursePpts(ppts, canUpload) {
             </tbody>
         </table>
     `;
+
+    if (totalChapters > 0) {
+        html += buildPaginationBarHtml({
+            currentPage: classroomChaptersCurrentPage,
+            totalItems: totalChapters,
+            pageSize: classroomChaptersPageSize,
+            itemSingular: 'chapter',
+            itemPlural: 'chapters',
+            onPageChangeFn: 'changeClassroomChapterPage'
+        });
+    }
 
     container.innerHTML = html;
 }
@@ -1905,7 +2626,7 @@ function openAddPptModal() {
     if (titleH2) {
         titleH2.innerHTML = `
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
-            Upload Course Presentation
+            Upload Chapter Details
         `;
     }
 
@@ -1936,7 +2657,7 @@ function openAddPptModal() {
     const submitBtn = document.getElementById('btn-submit-ppt-upload');
     if (submitBtn) {
         submitBtn.disabled = false;
-        document.getElementById('btn-submit-ppt-text').textContent = 'Upload Presentation';
+        document.getElementById('btn-submit-ppt-text').textContent = 'Submit';
     }
     const cancelBtn = document.getElementById('btn-cancel-ppt-upload');
     if (cancelBtn) cancelBtn.disabled = false;
@@ -1962,7 +2683,7 @@ function openEditPptModal(pptId) {
     if (titleH2) {
         titleH2.innerHTML = `
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-            Edit Course Presentation
+            Edit Chapter Details
         `;
     }
 
@@ -2007,7 +2728,7 @@ function openEditPptModal(pptId) {
     const submitBtn = document.getElementById('btn-submit-ppt-upload');
     if (submitBtn) {
         submitBtn.disabled = false;
-        document.getElementById('btn-submit-ppt-text').textContent = 'Update Presentation';
+        document.getElementById('btn-submit-ppt-text').textContent = 'Submit';
     }
     const cancelBtn = document.getElementById('btn-cancel-ppt-upload');
     if (cancelBtn) cancelBtn.disabled = false;
@@ -2108,21 +2829,209 @@ function handleMediaFileSelect(input) {
     }
 }
 
+// ============================================================
+// MICROSOFT ONEDRIVE STYLE FLOATING BACKGROUND UPLOAD CONTROLLER
+// ============================================================
+let activeChapterUploadXhr = null;
+let activeChapterUploadDismissTimer = null;
+
+function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+}
+
+function showFloatingUploadWidget(itemTitle, isUpdate = false, isVideo = false) {
+    if (activeChapterUploadDismissTimer) {
+        clearTimeout(activeChapterUploadDismissTimer);
+        activeChapterUploadDismissTimer = null;
+    }
+
+    const widget = document.getElementById('floating-upload-widget');
+    if (!widget) return;
+
+    widget.classList.remove('collapsed', 'completed', 'failed');
+    widget.style.display = 'block';
+
+    const iconWrap = document.getElementById('floating-upload-icon-wrap');
+    if (iconWrap) {
+        iconWrap.className = 'onedrive-header-icon uploading';
+        iconWrap.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="16 16 12 12 8 16"></polyline>
+                <line x1="12" y1="12" x2="12" y2="21"></line>
+                <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path>
+            </svg>
+        `;
+    }
+
+    const itemIcon = document.getElementById('floating-item-filetype-icon');
+    if (itemIcon) {
+        if (isVideo) {
+            itemIcon.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>`;
+        } else {
+            itemIcon.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>`;
+        }
+    }
+
+    const titleEl = document.getElementById('floating-upload-status-title');
+    if (titleEl) titleEl.textContent = isUpdate ? 'Updating 1 item' : 'Uploading 1 item';
+
+    const subEl = document.getElementById('floating-upload-overall-sub');
+    if (subEl) subEl.textContent = 'Upload running in background';
+
+    const nameEl = document.getElementById('floating-upload-item-name');
+    if (nameEl) nameEl.textContent = itemTitle || 'Chapter Details';
+
+    const bytesEl = document.getElementById('floating-upload-bytes');
+    if (bytesEl) bytesEl.textContent = 'Preparing upload...';
+
+    const percentEl = document.getElementById('floating-upload-percent');
+    if (percentEl) percentEl.textContent = '0%';
+
+    const barEl = document.getElementById('floating-upload-bar');
+    if (barEl) barEl.style.width = '0%';
+}
+
+function updateFloatingUploadProgress(loaded, total) {
+    const pct = total > 0 ? Math.min(99, Math.round((loaded / total) * 100)) : 0;
+
+    const percentEl = document.getElementById('floating-upload-percent');
+    if (percentEl) percentEl.textContent = pct + '%';
+
+    const barEl = document.getElementById('floating-upload-bar');
+    if (barEl) barEl.style.width = pct + '%';
+
+    const bytesEl = document.getElementById('floating-upload-bytes');
+    if (bytesEl) {
+        bytesEl.textContent = `${formatBytes(loaded)} of ${formatBytes(total)}`;
+    }
+}
+
+function completeFloatingUpload(message, targetCourseId) {
+    const widget = document.getElementById('floating-upload-widget');
+    if (!widget) return;
+
+    widget.classList.remove('uploading', 'failed');
+    widget.classList.add('completed');
+
+    const iconWrap = document.getElementById('floating-upload-icon-wrap');
+    if (iconWrap) {
+        iconWrap.className = 'onedrive-header-icon completed';
+        iconWrap.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+        `;
+    }
+
+    const titleEl = document.getElementById('floating-upload-status-title');
+    if (titleEl) titleEl.textContent = '1 item uploaded';
+
+    const subEl = document.getElementById('floating-upload-overall-sub');
+    if (subEl) subEl.textContent = 'Complete';
+
+    const percentEl = document.getElementById('floating-upload-percent');
+    if (percentEl) percentEl.textContent = '100%';
+
+    const barEl = document.getElementById('floating-upload-bar');
+    if (barEl) barEl.style.width = '100%';
+
+    const bytesEl = document.getElementById('floating-upload-bytes');
+    if (bytesEl) bytesEl.textContent = 'Upload completed';
+
+    activeChapterUploadXhr = null;
+
+    if (targetCourseId && activeCourseId === targetCourseId) {
+        loadCoursePpts(targetCourseId);
+    }
+
+    // Auto-dismiss after 6 seconds
+    activeChapterUploadDismissTimer = setTimeout(() => {
+        hideFloatingUploadWidget();
+    }, 6000);
+}
+
+function failFloatingUpload(errorMessage) {
+    const widget = document.getElementById('floating-upload-widget');
+    if (!widget) return;
+
+    widget.classList.remove('uploading', 'completed');
+    widget.classList.add('failed');
+
+    const iconWrap = document.getElementById('floating-upload-icon-wrap');
+    if (iconWrap) {
+        iconWrap.className = 'onedrive-header-icon failed';
+        iconWrap.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="8" x2="12" y2="12"></line>
+                <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+        `;
+    }
+
+    const titleEl = document.getElementById('floating-upload-status-title');
+    if (titleEl) titleEl.textContent = 'Upload failed';
+
+    const subEl = document.getElementById('floating-upload-overall-sub');
+    if (subEl) subEl.textContent = 'Click to dismiss';
+
+    const bytesEl = document.getElementById('floating-upload-bytes');
+    if (bytesEl) bytesEl.textContent = errorMessage || 'Upload encountered an error';
+
+    activeChapterUploadXhr = null;
+}
+
+function hideFloatingUploadWidget() {
+    const widget = document.getElementById('floating-upload-widget');
+    if (widget) {
+        widget.style.display = 'none';
+        widget.classList.remove('collapsed', 'completed', 'failed');
+    }
+}
+
+function toggleFloatingUploadCollapse() {
+    const widget = document.getElementById('floating-upload-widget');
+    if (widget) {
+        widget.classList.toggle('collapsed');
+    }
+}
+
+function dismissOrCancelFloatingUpload() {
+    if (activeChapterUploadXhr) {
+        if (confirm('Cancel chapter upload in progress?')) {
+            try {
+                activeChapterUploadXhr.abort();
+            } catch (e) {}
+            activeChapterUploadXhr = null;
+            showToast('Upload canceled', 'warning');
+            hideFloatingUploadWidget();
+        }
+    } else {
+        hideFloatingUploadWidget();
+    }
+}
+window.toggleFloatingUploadCollapse = toggleFloatingUploadCollapse;
+window.dismissOrCancelFloatingUpload = dismissOrCancelFloatingUpload;
+
 async function submitAddPpt() {
+    if (activeChapterUploadXhr) {
+        showToast('An upload is currently in progress. Please wait for it to finish.', 'warning');
+        return;
+    }
+
     const pptId = parseInt(document.getElementById('ppt-form-id').value) || 0;
     const isUpdate = (pptId > 0);
     const courseId = parseInt(document.getElementById('ppt-form-course-id').value);
     const title = document.getElementById('ppt-form-title').value.trim();
     const fileInput = document.getElementById('ppt-form-file');
     const mediaInput = document.getElementById('ppt-form-media-file');
-    const errMsg = document.getElementById('ppt-upload-error-msg');
     const submitBtn = document.getElementById('btn-submit-ppt-upload');
     const cancelBtn = document.getElementById('btn-cancel-ppt-upload');
     const btnText = document.getElementById('btn-submit-ppt-text');
-    const progContainer = document.getElementById('ppt-upload-progress-container');
-    const progBar = document.getElementById('ppt-progress-bar');
-    const progPercent = document.getElementById('ppt-progress-percent');
-    const progLabel = document.getElementById('ppt-progress-label');
 
     if (!courseId) {
         showToast('Invalid course selection', 'error');
@@ -2133,12 +3042,12 @@ async function submitAddPpt() {
     const hasMedia = (mediaInput && mediaInput.files && mediaInput.files[0]);
 
     if (!isUpdate && !hasPpt && !hasMedia) {
-        showToast('Please select a PowerPoint presentation (.ppt/.pptx) or lecture video/audio file', 'error');
+        showToast('Please attach a file (.ppt/.pptx) or chapter video/audio', 'error');
         return;
     }
 
     if (!title) {
-        showToast('Presentation title is required', 'error');
+        showToast('Chapter Name is required', 'error');
         return;
     }
 
@@ -2155,7 +3064,7 @@ async function submitAddPpt() {
         const file = fileInput.files[0];
         const ext = file.name.split('.').pop().toLowerCase();
         if (ext !== 'ppt' && ext !== 'pptx') {
-            showToast('Invalid presentation format. Only .ppt and .pptx are supported.', 'error');
+            showToast('Invalid file format. Only .ppt and .pptx are supported.', 'error');
             return;
         }
         formData.append('file', file);
@@ -2177,16 +3086,6 @@ async function submitAddPpt() {
         formData.append('slide_count', slidesInp.value.trim());
     }
 
-    // Prevent duplicate submits & set loading state
-    if (submitBtn) submitBtn.disabled = true;
-    if (cancelBtn) cancelBtn.disabled = true;
-    if (btnText) btnText.textContent = isUpdate ? 'Updating...' : 'Uploading...';
-    if (progLabel) progLabel.textContent = isUpdate ? 'Updating presentation...' : (hasMedia ? 'Uploading media & presentation...' : 'Uploading presentation...');
-    if (errMsg) errMsg.style.display = 'none';
-    if (progContainer) progContainer.style.display = 'block';
-    if (progBar) progBar.style.width = '10%';
-    if (progPercent) progPercent.textContent = '10%';
-
     const xhr = new XMLHttpRequest();
     xhr.open('POST', isUpdate ? '/api/course-ppts/update' : '/api/course-ppts/upload', true);
     const pptUploadToken = csrfToken || sessionStorage.getItem('ek_csrf_token') || '';
@@ -2194,11 +3093,22 @@ async function submitAddPpt() {
         xhr.setRequestHeader('X-CSRF-Token', pptUploadToken);
     }
 
+    activeChapterUploadXhr = xhr;
+
+    // Launch Microsoft OneDrive-style floating upload progress indicator at bottom-right
+    showFloatingUploadWidget(title, isUpdate, hasMedia);
+
+    // Close the popup modal so the user can freely continue working in LMS
+    closeModal('modal-add-ppt');
+    showToast(`Uploading "${title}" in background...`, 'info');
+
+    if (submitBtn) submitBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (btnText) btnText.textContent = 'Submit';
+
     xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {
-            const pct = Math.min(95, Math.round((e.loaded / e.total) * 100));
-            if (progBar) progBar.style.width = pct + '%';
-            if (progPercent) progPercent.textContent = pct + '%';
+            updateFloatingUploadProgress(e.loaded, e.total);
         }
     };
 
@@ -2211,52 +3121,90 @@ async function submitAddPpt() {
         }
 
         if (xhr.status >= 200 && xhr.status < 300 && resp && resp.status === 'success') {
-            if (progBar) progBar.style.width = '100%';
-            if (progPercent) progPercent.textContent = '100%';
-            showToast(resp.message || (isUpdate ? 'Presentation updated successfully' : 'Presentation uploaded successfully'), 'success');
-            closeModal('modal-add-ppt');
-            if (activeCourseId === courseId) {
-                loadCoursePpts(courseId);
-            }
+            completeFloatingUpload(resp.message, courseId);
+            showToast(resp.message || (isUpdate ? 'Chapter updated successfully' : 'Chapter uploaded successfully'), 'success');
         } else {
             const err = (resp && resp.message) ? resp.message : ((isUpdate ? 'Update' : 'Upload') + ' failed (HTTP ' + xhr.status + ')');
-            if (errMsg) {
-                errMsg.textContent = err;
-                errMsg.style.display = 'block';
-            }
+            failFloatingUpload(err);
             showToast(err, 'error');
-            if (submitBtn) submitBtn.disabled = false;
-            if (cancelBtn) cancelBtn.disabled = false;
-            if (btnText) btnText.textContent = isUpdate ? 'Update Presentation' : 'Upload Presentation';
-            if (progContainer) progContainer.style.display = 'none';
         }
     };
 
     xhr.onerror = () => {
         const err = 'Network or connection error during ' + (isUpdate ? 'update' : 'upload');
-        if (errMsg) {
-            errMsg.textContent = err;
-            errMsg.style.display = 'block';
-        }
+        failFloatingUpload(err);
         showToast(err, 'error');
-        if (submitBtn) submitBtn.disabled = false;
-        if (cancelBtn) cancelBtn.disabled = false;
-        if (btnText) btnText.textContent = isUpdate ? 'Update Presentation' : 'Upload Presentation';
-        if (progContainer) progContainer.style.display = 'none';
     };
 
     xhr.send(formData);
 }
 
-function downloadCoursePpt(pptId) {
-    if (!pptId) return;
-    const downloadUrl = '/api/course-ppts/' + pptId + '/download';
+function toggleDownloadDropdown(pptId, event) {
+    if (event) {
+        event.stopPropagation();
+        event.preventDefault();
+    }
+    const currentDropdown = document.getElementById(`download-dropdown-${pptId}`);
+    const isOpen = currentDropdown && currentDropdown.style.display !== 'none';
+
+    // Close any other open download dropdowns
+    document.querySelectorAll('.download-dropdown-menu').forEach(el => {
+        el.style.display = 'none';
+    });
+
+    if (currentDropdown && !isOpen) {
+        currentDropdown.style.display = 'block';
+    }
+}
+window.toggleDownloadDropdown = toggleDownloadDropdown;
+
+function downloadCourseAsset(pptId, type, event, hasMedia = true) {
+    if (event) {
+        event.stopPropagation();
+        event.preventDefault();
+    }
+    // Close dropdown
+    document.querySelectorAll('.download-dropdown-menu').forEach(el => {
+        el.style.display = 'none';
+    });
+
+    if (type === 'video' && !hasMedia) {
+        showToast('No video lecture is attached to this chapter', 'warning');
+        return;
+    }
+
+    const downloadUrl = `/api/course-ppts/${pptId}/download?type=${encodeURIComponent(type)}`;
     const link = document.createElement('a');
     link.href = downloadUrl;
     link.setAttribute('download', '');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+
+    const labels = {
+        'ppt': 'PPT presentation',
+        'video': 'lecture video',
+        'all': 'all attachments bundle'
+    };
+    showToast(`Downloading ${labels[type] || 'file'}...`, 'info');
+}
+window.downloadCourseAsset = downloadCourseAsset;
+
+function downloadCoursePpt(pptId) {
+    downloadCourseAsset(pptId, 'ppt');
+}
+window.downloadCoursePpt = downloadCoursePpt;
+
+// Global click handler to close download dropdowns when clicking outside
+if (!window._downloadDropdownCloseBound) {
+    window._downloadDropdownCloseBound = true;
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.download-dropdown-wrap')) {
+            document.querySelectorAll('.download-dropdown-menu').forEach(el => {
+                el.style.display = 'none';
+            });
+        }
+    });
 }
 
 function openDeletePptModal(pptId, pptTitle) {
@@ -2313,12 +3261,32 @@ async function submitDeletePpt() {
 // ============================================================
 // USERS (Institute Admin)
 // ============================================================
+let usersCurrentPage = 1;
+const usersPageSize = 20;
+
+function changeUsersPage(newPage) {
+    usersCurrentPage = newPage;
+    renderUsers(allUsers);
+}
+window.changeUsersPage = changeUsersPage;
+
 async function loadUsers() {
     try {
-        const res = await fetch('/api/users');
+        const res = await fetch('/api/users?page=1&limit=200');
         const data = await res.json();
         if (data.status === 'success') {
-            allUsers = data.data;
+            let loadedUsers = Array.isArray(data.data) ? data.data : [];
+            const totalPagesApi = data.pagination && data.pagination.pages ? parseInt(data.pagination.pages, 10) : 1;
+            if (totalPagesApi > 1) {
+                for (let p = 2; p <= totalPagesApi; p++) {
+                    const pRes = await fetch(`/api/users?page=${p}&limit=200`);
+                    const pData = await pRes.json();
+                    if (pData.status === 'success' && Array.isArray(pData.data)) {
+                        loadedUsers = loadedUsers.concat(pData.data);
+                    }
+                }
+            }
+            allUsers = loadedUsers;
             window.allUsers = allUsers;
             renderUsers(allUsers);
         } else {
@@ -2360,15 +3328,26 @@ function formatMobileNumber(raw) {
 
 function renderUsers(users) {
     const tbody = document.getElementById('users-table-body');
+    const paginationContainer = document.getElementById('users-pagination-container');
     if (!tbody) return;
     tbody.innerHTML = '';
 
     if (!users || users.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 1.5rem;">No users found.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 1.5rem;">No users found.</td></tr>';
+        if (paginationContainer) paginationContainer.innerHTML = '';
         return;
     }
 
-    users.forEach(u => {
+    const totalUsers = users.length;
+    const totalPages = Math.max(1, Math.ceil(totalUsers / usersPageSize));
+    if (usersCurrentPage > totalPages) usersCurrentPage = totalPages;
+    if (usersCurrentPage < 1) usersCurrentPage = 1;
+
+    const startIndex = (usersCurrentPage - 1) * usersPageSize;
+    const endIndex = Math.min(startIndex + usersPageSize, totalUsers);
+    const pageUsers = users.slice(startIndex, endIndex);
+
+    pageUsers.forEach(u => {
         let userRolesList = [];
         if (Array.isArray(u.roles) && u.roles.length > 0) {
             userRolesList = u.roles;
@@ -2402,6 +3381,7 @@ function renderUsers(users) {
         const isSelf = currentUser && parseInt(currentUser.id) === parseInt(u.id);
         const isProtected = isSelf || u.username === 'siteadmin' || parseInt(u.id) <= 2;
 
+        const formattedDob = formatDateOnly(u.dob);
         const formattedMobile = formatMobileNumber(u.mobile || u.phone1 || u.phone2);
 
         const tr = document.createElement('tr');
@@ -2409,6 +3389,7 @@ function renderUsers(users) {
             <td><code>${esc(u.username)}</code></td>
             <td style="font-weight: 600;">${esc(u.firstname)} ${esc(u.lastname)}</td>
             <td>${esc(u.email || '-')}</td>
+            <td style="white-space: nowrap;">${esc(formattedDob)}</td>
             <td style="font-family: var(--font-mono); font-size: 0.85rem; letter-spacing: 0.3px; white-space: nowrap;">${esc(formattedMobile)}</td>
             <td>${roleLabels}</td>
             <td>${statusTag}</td>
@@ -2429,12 +3410,21 @@ function renderUsers(users) {
                 </div>
             </td>
         `;
-        const editBtn = tr.querySelector('.btn-edit-user');
-        if (editBtn) {
-            editBtn.addEventListener('click', () => openEditUserModal(u.id));
-        }
         tbody.appendChild(tr);
     });
+
+    if (paginationContainer) {
+        paginationContainer.innerHTML = buildPaginationBarHtml({
+            currentPage: usersCurrentPage,
+            totalItems: totalUsers,
+            pageSize: usersPageSize,
+            itemSingular: 'user',
+            itemPlural: 'users',
+            onPageChangeFn: 'changeUsersPage',
+            barClass: 'users-pagination-bar',
+            barStyle: 'display: flex; justify-content: space-between; align-items: center; margin-top: 1rem; padding: 0.75rem 1rem; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; flex-wrap: wrap; gap: 0.75rem;'
+        });
+    }
 }
 
 // ============================================================
@@ -2498,6 +3488,14 @@ function resetUserFormPasswordVisibility() {
     toggleBtn.setAttribute('aria-label', 'Show password');
 }
 
+function toggleUserCoursesFieldByRole() {
+    const roleSelect = document.getElementById('user-form-role');
+    const coursesGroup = document.getElementById('user-form-courses-group');
+    if (!roleSelect || !coursesGroup) return;
+    coursesGroup.style.display = (roleSelect.value === 'instituteadmin') ? 'none' : '';
+}
+window.toggleUserCoursesFieldByRole = toggleUserCoursesFieldByRole;
+
 function openCreateUserModal() {
     resetUserFormPasswordVisibility();
     document.getElementById('modal-user-title').innerHTML = `
@@ -2508,16 +3506,17 @@ function openCreateUserModal() {
     document.getElementById('user-form-username').value = '';
     document.getElementById('user-form-username').removeAttribute('readonly');
     document.getElementById('user-form-password').value = '';
-    document.getElementById('user-password-label-hint').textContent = '(required)';
+    const pwdHintCreate = document.getElementById('user-password-label-hint');
+    if (pwdHintCreate) pwdHintCreate.textContent = '(required)';
     document.getElementById('user-form-firstname').value = '';
     document.getElementById('user-form-lastname').value = '';
     document.getElementById('user-form-email').value = '';
     document.getElementById('user-form-phone').value = '';
+    const dobInput = document.getElementById('user-form-dob');
+    if (dobInput) dobInput.value = '';
     document.getElementById('user-form-suspended').value = '0';
     document.getElementById('user-form-role').value = 'student';
-
-    const deleteBtn = document.getElementById('btn-user-form-delete');
-    if (deleteBtn) deleteBtn.style.display = 'none';
+    toggleUserCoursesFieldByRole();
 
     renderCoursesChecklist([]);
     document.getElementById('modal-user-form').classList.add('visible');
@@ -2547,11 +3546,14 @@ function openEditUserModal(userId) {
     if (currentPass && typeof validateUserFormPasswordLive === 'function') {
         validateUserFormPasswordLive(currentPass);
     }
-    document.getElementById('user-password-label-hint').textContent = '(leave blank or keep current)';
+    const pwdHintEdit = document.getElementById('user-password-label-hint');
+    if (pwdHintEdit) pwdHintEdit.textContent = '(leave blank or keep current)';
     document.getElementById('user-form-firstname').value = user.firstname || '';
     document.getElementById('user-form-lastname').value = user.lastname || '';
     document.getElementById('user-form-email').value = user.email || '';
     document.getElementById('user-form-phone').value = formatMobileNumber(user.mobile || user.phone1 || user.phone2);
+    const dobInput = document.getElementById('user-form-dob');
+    if (dobInput) dobInput.value = normalizeDobForInput(user.dob);
     document.getElementById('user-form-suspended').value = user.suspended || '0';
 
     // Primary role
@@ -2563,23 +3565,10 @@ function openEditUserModal(userId) {
         }
     }
     document.getElementById('user-form-role').value = primaryRole;
-
-    const deleteBtn = document.getElementById('btn-user-form-delete');
-    if (deleteBtn) {
-        const isSelfOrSiteAdmin = (currentUser && parseInt(currentUser.id) === parseInt(user.id)) || user.username === 'siteadmin' || parseInt(user.id) <= 2;
-        deleteBtn.style.display = isSelfOrSiteAdmin ? 'none' : 'inline-flex';
-    }
+    toggleUserCoursesFieldByRole();
 
     renderCoursesChecklist(user.assigned_courses || []);
     document.getElementById('modal-user-form').classList.add('visible');
-}
-
-function handleDeleteFromUserModal() {
-    const userId = parseInt(document.getElementById('user-form-id').value);
-    const user = allUsers.find(u => parseInt(u.id) === userId);
-    if (!user) return;
-    closeModal('modal-user-form');
-    confirmDeleteUser(user.id, user.username, `${user.firstname} ${user.lastname}`);
 }
 
 function confirmDeleteUser(userId, username, fullName) {
@@ -2637,6 +3626,7 @@ async function submitUserForm() {
     const email = document.getElementById('user-form-email').value.trim();
     const rawPhone = document.getElementById('user-form-phone').value.trim();
     const phone = rawPhone ? formatMobileNumber(rawPhone) : '';
+    const dob = (document.getElementById('user-form-dob')?.value || '').trim();
     const suspended = parseInt(document.getElementById('user-form-suspended').value);
     const role = document.getElementById('user-form-role').value;
 
@@ -2664,7 +3654,7 @@ async function submitUserForm() {
             const res = await fetch('/api/users/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, firstname, lastname, email, phone, mobile: phone, role, suspended })
+                body: JSON.stringify({ username, password, firstname, lastname, email, dob, phone, mobile: phone, role, suspended })
             });
             const data = await res.json();
             if (data.status !== 'success') {
@@ -2673,7 +3663,7 @@ async function submitUserForm() {
             }
             currentUserId = data.data.id;
         } else {
-            const updatePayload = { user_id: currentUserId, firstname, lastname, email, phone, mobile: phone, suspended };
+            const updatePayload = { user_id: currentUserId, firstname, lastname, email, dob, phone, mobile: phone, suspended };
             const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
             const isPasswordUnchanged = (originalUser && originalUser.password && password === originalUser.password);
             if (password && password.trim().length > 0 && !isPasswordUnchanged) {
@@ -2702,30 +3692,32 @@ async function submitUserForm() {
             }
         }
 
-        // Process Course Enrolment Assignments
-        const checkedBoxes = Array.from(document.querySelectorAll('.user-course-checkbox:checked')).map(cb => parseInt(cb.value));
-        const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
-        const originalCourseIds = (originalUser && originalUser.assigned_courses) ? originalUser.assigned_courses.map(id => parseInt(id)) : [];
+        // Process Course Enrolment Assignments (hidden for Institute Admin)
+        if (role !== 'instituteadmin') {
+            const checkedBoxes = Array.from(document.querySelectorAll('.user-course-checkbox:checked')).map(cb => parseInt(cb.value));
+            const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
+            const originalCourseIds = (originalUser && originalUser.assigned_courses) ? originalUser.assigned_courses.map(id => parseInt(id)) : [];
 
-        // Courses to add
-        const toAdd = checkedBoxes.filter(cid => !originalCourseIds.includes(cid));
-        // Courses to remove
-        const toRemove = originalCourseIds.filter(cid => !checkedBoxes.includes(cid));
+            // Courses to add
+            const toAdd = checkedBoxes.filter(cid => !originalCourseIds.includes(cid));
+            // Courses to remove
+            const toRemove = originalCourseIds.filter(cid => !checkedBoxes.includes(cid));
 
-        for (const cid of toAdd) {
-            await fetch(`/api/users/${currentUserId}/courses/assign`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ course_id: cid })
-            });
-        }
+            for (const cid of toAdd) {
+                await fetch(`/api/users/${currentUserId}/courses/assign`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ course_id: cid })
+                });
+            }
 
-        for (const cid of toRemove) {
-            await fetch(`/api/users/${currentUserId}/courses/remove`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ course_id: cid })
-            });
+            for (const cid of toRemove) {
+                await fetch(`/api/users/${currentUserId}/courses/remove`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ course_id: cid })
+                });
+            }
         }
 
         showToast(`User ${isCreate ? 'created' : 'updated'} successfully`, 'success');
@@ -2815,60 +3807,110 @@ async function submitDeleteCourse() {
 // ============================================================
 // MODALS: Edit Course
 // ============================================================
-function openEditCourseModal(preselect) {
-    const select = document.getElementById('edit-course-select');
-    select.innerHTML = '';
+let availableCourseAdmins = [];
 
-    const editableCourses = courses.filter(c => c.can_edit);
-    editableCourses.forEach(c => {
-        const opt = document.createElement('option');
-        opt.value = c.id;
-        opt.textContent = c.shortname + ' - ' + c.fullname;
-        if (preselect && parseInt(c.id) === preselect) opt.selected = true;
-        select.appendChild(opt);
+async function loadCourseAdmins() {
+    try {
+        const res = await fetch('/api/course-admins');
+        const data = await res.json();
+        if (data.status === 'success' && Array.isArray(data.data)) {
+            availableCourseAdmins = data.data;
+            populateCourseAdminDropdown();
+        }
+    } catch (e) {
+        console.warn('Failed to load course admins:', e);
+    }
+}
+
+function populateCourseAdminDropdown() {
+    const adminSelect = document.getElementById('edit-course-admin');
+    if (!adminSelect) return;
+    let html = '<option value="0">Select Course Admin...</option>';
+    availableCourseAdmins.forEach(adm => {
+        html += `<option value="${adm.id}">${esc(adm.name)} (${esc(adm.username)})</option>`;
     });
+    adminSelect.innerHTML = html;
+}
 
-    // Pre-fill
-    const sel = editableCourses.find(c => parseInt(c.id) === (preselect || parseInt(select.value)));
-    if (sel) {
-        document.getElementById('edit-course-fullname').value = sel.fullname;
-        document.getElementById('edit-course-summary').value = sel.summary || '';
+async function openEditCourseModal(preselect) {
+    let courseId = preselect;
+    if (!courseId) {
+        courseId = (courses && courses.length > 0) ? parseInt(courses[0].id) : 0;
+    }
+    const c = courses.find(item => parseInt(item.id) === parseInt(courseId));
+    if (!c) {
+        showToast('Course not found', 'error');
+        return;
     }
 
-    select.onchange = () => {
-        const s = editableCourses.find(c => c.id == select.value);
-        if (s) {
-            document.getElementById('edit-course-fullname').value = s.fullname;
-            document.getElementById('edit-course-summary').value = s.summary || '';
-        }
-    };
+    // Set hidden ID
+    document.getElementById('edit-course-id').value = c.id;
+
+    // Set fields
+    document.getElementById('edit-course-fullname').value = c.fullname || '';
+    document.getElementById('edit-course-shortname').value = c.shortname || '';
+    document.getElementById('edit-course-summary').value = c.summary || '';
+    document.getElementById('edit-course-visible').value = (c.visible !== undefined && parseInt(c.visible) === 0) ? '0' : '1';
+
+    // Populate and pre-select Course Admin
+    await loadCourseAdmins();
+    const adminSelect = document.getElementById('edit-course-admin');
+    if (adminSelect) {
+        adminSelect.value = c.course_admin_id ? String(c.course_admin_id) : '0';
+    }
 
     document.getElementById('modal-edit-course').classList.add('visible');
 }
 
-async function submitEditCourse() {
-    const courseId = parseInt(document.getElementById('edit-course-select').value);
-    const fullname = document.getElementById('edit-course-fullname').value.trim();
-    const summary = document.getElementById('edit-course-summary').value.trim();
+function handleDeleteFromEditModal() {
+    const courseId = parseInt(document.getElementById('edit-course-id').value);
+    const c = courses.find(item => parseInt(item.id) === courseId);
+    const courseName = c ? c.fullname : 'this course';
+    closeModal('modal-edit-course');
+    openDeleteCourseModal(courseId, courseName);
+}
 
-    if (!fullname) { showToast('Course name is required', 'error'); return; }
+async function submitEditCourse() {
+    const courseId = parseInt(document.getElementById('edit-course-id').value);
+    const fullname = document.getElementById('edit-course-fullname').value.trim();
+    const shortname = document.getElementById('edit-course-shortname').value.trim();
+    const summary = document.getElementById('edit-course-summary').value.trim();
+    const visible = parseInt(document.getElementById('edit-course-visible').value);
+    const adminSelect = document.getElementById('edit-course-admin');
+    const course_admin_id = adminSelect ? parseInt(adminSelect.value) : 0;
+
+    if (!fullname) {
+        showToast('Course Full Name is required', 'error');
+        return;
+    }
+    if (!shortname) {
+        showToast('Course Code is required', 'error');
+        return;
+    }
 
     try {
         const res = await fetch('/api/course-update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ course_id: courseId, fullname, summary })
+            body: JSON.stringify({
+                course_id: courseId,
+                fullname,
+                shortname,
+                summary,
+                visible,
+                course_admin_id
+            })
         });
         const data = await res.json();
         if (data.status === 'success') {
             showToast('Course updated successfully', 'success');
             closeModal('modal-edit-course');
-            loadCourses();
+            await loadCourses();
         } else {
-            showToast(data.message || 'Failed to update', 'error');
+            showToast(data.message || 'Failed to update course', 'error');
         }
     } catch (e) {
-        showToast('Connection error', 'error');
+        showToast('Network error while updating course', 'error');
     }
 }
 

@@ -19,6 +19,8 @@ certs/*.crt
 certs/*.pem
 certs/*.csr
 certs/*.pfx
+certbot/conf/
+certbot/www/
 *.pem
 *.key
 
