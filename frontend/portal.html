@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portal | Dronacharya LMS - Officers Training College</title>
     <meta name="description" content="Dronacharya LMS Officer Portal - Role-based access to courses, classroom, and administration.">
-    <link rel="stylesheet" href="css/style.css?v=20261201_v43">
-    <link rel="stylesheet" href="css/wifi-guard.css?v=20261201_v43">
+    <link rel="stylesheet" href="css/style.css?v=20261201_v56">
+    <link rel="stylesheet" href="css/wifi-guard.css?v=20261201_v56">
     <style>
         /* Bulk Upload Modal High-Contrast Light Theme Direct Rules */
         [data-theme="light"] .bulk-format-box,
@@ -3360,6 +3360,10 @@
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
                             <span>Course Setup</span>
                         </button>
+                        <button class="menu-item menu-admin-only" id="menu-item-add-category" onclick="openAddCategoryModal(); closeSettingsMenu();" style="display:none;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
+                            <span>Add Course Category</span>
+                        </button>
                         <button class="menu-item menu-admin-only" id="menu-item-wifi-security" onclick="openWifiSecurityModal(); closeSettingsMenu();" style="display:none;">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
                             <span>Wi-Fi Air-Gap Security</span>
@@ -3710,6 +3714,7 @@
                 <div class="mockup-courses-grid" id="dashboard-courses-grid">
                     <!-- Dynamic mockup course cards rendered by JS -->
                 </div>
+                <div id="dashboard-pagination-container"></div>
             </div>
         </section>
 
@@ -3760,13 +3765,6 @@
                         </button>
                     </div>
 
-                    <div id="inst-add-category-btn-wrapper" style="display:none;">
-                        <button class="btn-admin" onclick="openAddCategoryModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-weight: 600; background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-main); border-radius: 6px; cursor: pointer;">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
-                            <span>Add Course Category</span>
-                        </button>
-                    </div>
-
                     <div id="inst-add-course-btn-wrapper" style="display:none;">
                         <button class="btn-admin gold" onclick="openAddCourseModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-weight: 600;">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
@@ -3781,10 +3779,9 @@
 
         <!-- ========== CLASSROOM TAB ========== -->
         <section id="tab-classroom" class="tab-pane">
-            <div style="margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+            <div id="classroom-top-bar" style="display: none; margin-bottom: 1.25rem; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
                 <div>
-                    <h2 style="font-size: 1.35rem; font-weight: 700;" id="classroom-course-title">Select a course</h2>
-                    <span style="font-size: 0.82rem; color: var(--gold-light);" id="classroom-section-title"></span>
+                    <span style="font-size: 0.88rem; font-weight: 600; color: var(--gold-light);" id="classroom-section-title"></span>
                 </div>
                 <button id="classroom-back-to-ppts-btn" class="btn-unique-back-ppts" onclick="closeClassroomVideo()" title="Exit video player and return to presentations library (Esc)">
                     <div class="back-ppts-icon-box">
@@ -3994,11 +3991,6 @@
                     Edit Course Details
                 </h2>
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <!-- Course Delete Header Icon Button -->
-                    <button type="button" class="btn-icon-danger" id="btn-edit-course-delete-icon" onclick="handleDeleteFromEditModal()" title="Delete this Course" aria-label="Delete Course" style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: #ef4444; border-radius: 6px; padding: 5px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 0.78rem; font-weight: 600;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                        <span>Delete</span>
-                    </button>
                     <button type="button" class="modal-close-btn" onclick="closeModal('modal-edit-course')" title="Close (Esc)" aria-label="Close" style="position: static;">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </button>
@@ -4039,13 +4031,11 @@
                 <textarea id="edit-course-summary" rows="3" placeholder="Course description..."></textarea>
             </div>
 
-            <div class="modal-actions" style="margin-top: 1.5rem; justify-content: space-between;">
-                <!-- Delete Course Button in Footer -->
-                <button type="button" class="btn-modal danger" id="btn-edit-course-delete-footer" onclick="handleDeleteFromEditModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35);">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                    <span>Delete Course</span>
-                </button>
-                <div style="display: flex; gap: 0.75rem;">
+            <div class="modal-actions" style="margin-top: 1.5rem; justify-content: flex-end;">
+                <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <button type="button" class="btn-icon-danger" id="btn-edit-course-delete-icon" onclick="handleDeleteFromEditModal()" title="Delete Course" aria-label="Delete Course" style="width: 38px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; cursor: pointer; flex: 0 0 auto;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                    </button>
                     <button type="button" class="btn-modal cancel" onclick="closeModal('modal-edit-course')">Cancel</button>
                     <button type="button" class="btn-modal primary" onclick="submitEditCourse()">Save Changes</button>
                 </div>
@@ -4145,16 +4135,22 @@
             </div>
 
             <div class="modal-form-group">
-                <label for="user-form-dob">Date of Birth (DOB)</label>
-                <input type="date" id="user-form-dob">
+                <label for="user-form-dob-display">Date of Birth (DOB)</label>
+                <div class="dob-picker-wrapper" id="dob-picker-wrapper">
+                    <input type="hidden" id="user-form-dob" value="">
+                    <input type="text" id="user-form-dob-display" placeholder="DD-MM-YYYY" maxlength="10" autocomplete="off" inputmode="numeric">
+                    <button type="button" id="btn-toggle-dob-calendar" class="dob-calendar-btn" onclick="toggleDobCalendar(event)" title="Select Date of Birth" aria-label="Open calendar">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                    </button>
+                </div>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
                 <div class="modal-form-group">
                     <label>Status *</label>
                     <select id="user-form-suspended">
-                        <option value="0">Yes — Active Account</option>
-                        <option value="1">No — Deactive</option>
+                        <option value="0">Active</option>
+                        <option value="1">Deactive</option>
                     </select>
                 </div>
                 <div class="modal-form-group">
@@ -4277,26 +4273,39 @@
                 <label for="add-category-name">Category Name *</label>
                 <input type="text" id="add-category-name" placeholder="e.g. Dental Officers, Paramedical Cadre" autocomplete="off">
             </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
-                <div class="modal-form-group">
-                    <label for="add-category-code">Category Code</label>
-                    <input type="text" id="add-category-code" placeholder="e.g. OTC-DENT (optional)" autocomplete="off">
+            <div class="modal-form-group" style="margin-top: 1rem;">
+                <label>Manage Category</label>
+                <div id="manage-categories-list" style="background: var(--bg-main); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0.35rem 0.65rem; max-height: 185px; overflow-y: auto;">
+                    <!-- Dynamically populated by JS -->
                 </div>
-                <div class="modal-form-group">
-                    <label for="add-category-parent">Parent Category</label>
-                    <select id="add-category-parent">
-                        <option value="2">Officers Training College (OTC)</option>
-                        <option value="0">Root Category</option>
-                    </select>
-                </div>
-            </div>
-            <div class="modal-form-group">
-                <label for="add-category-desc">Description (Optional)</label>
-                <textarea id="add-category-desc" rows="3" placeholder="Doctrinal scope and training mandates for this category..."></textarea>
             </div>
             <div class="modal-actions" style="margin-top: 1.5rem;">
                 <button type="button" class="btn-modal cancel" onclick="closeModal('modal-add-category')">Cancel</button>
                 <button type="button" class="btn-modal primary" id="btn-submit-add-category" onclick="submitAddCategory()">Create Category</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Delete Category Confirm -->
+    <div class="modal-overlay" id="modal-delete-category-confirm">
+        <div class="modal-box" style="max-width: 440px;">
+            <button type="button" class="modal-close-btn" onclick="closeModal('modal-delete-category-confirm')" title="Close (Esc)" aria-label="Close">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+            <h2 style="display: flex; align-items: center; gap: 0.5rem; color: #ef4444;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                Confirm Category Deletion
+            </h2>
+            <input type="hidden" id="delete-category-id" value="">
+            <p style="font-size: 0.9rem; margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">
+                Are you sure you want to delete the category <strong id="delete-category-name-display" style="color: var(--gold-light); word-break: break-word;"></strong>?
+            </p>
+            <div class="modal-actions">
+                <button type="button" class="btn-modal cancel" onclick="closeModal('modal-delete-category-confirm')">Cancel</button>
+                <button type="button" class="btn-modal danger" id="btn-confirm-delete-category" onclick="submitDeleteCategory()" style="background: #dc2626; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                    <span>Delete</span>
+                </button>
             </div>
         </div>
     </div>
@@ -4421,13 +4430,10 @@
                 <div class="modal-form-group">
                     <label>Attach File</label>
                     <div class="file-drop-zone" id="ppt-drop-zone" onclick="document.getElementById('ppt-form-file').click()" style="border: 2px dashed rgba(212, 175, 55, 0.3); border-radius: 10px; padding: 1.25rem; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); transition: all 0.2s ease;">
-                        <input type="file" id="ppt-form-file" accept=".ppt,.pptx,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation" style="display:none;" onchange="handlePptFileSelect(this)">
+                        <input type="file" id="ppt-form-file" style="display:none;" onchange="handlePptFileSelect(this)">
                         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--gold-light); margin-bottom: 0.35rem;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                         <div id="ppt-file-prompt" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">
-                            Click to select PowerPoint presentation
-                        </div>
-                        <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 0.2rem;">
-                            Accepted: .ppt, .pptx (Max 50MB)
+                            Click to select
                         </div>
                         <div id="ppt-file-selected-info" style="display:none; margin-top: 0.65rem; padding: 0.45rem 0.65rem; background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25); border-radius: 6px; font-size: 0.8rem; text-align: left;">
                             <div style="font-weight: 600; color: var(--gold-light); word-break: break-all;" id="ppt-selected-filename"></div>
@@ -4437,15 +4443,12 @@
                 </div>
 
                 <div class="modal-form-group">
-                    <label>Chapter Video/Audio <span style="font-size: 0.75rem; color: var(--gold-light); font-weight: normal;">(Optional — MP4, WebM, MOV, MP3, WAV up to 250MB)</span></label>
+                    <label>Chapter Video/Audio</label>
                     <div class="file-drop-zone" id="media-drop-zone" onclick="document.getElementById('ppt-form-media-file').click()" style="border: 2px dashed rgba(212, 175, 55, 0.3); border-radius: 10px; padding: 1.25rem; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); transition: all 0.2s ease;">
                         <input type="file" id="ppt-form-media-file" accept="video/mp4,video/webm,video/ogg,video/quicktime,video/x-matroska,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/flac,.mp4,.webm,.mov,.mkv,.mp3,.wav,.m4a,.aac,.ogg,.flac" style="display:none;" onchange="handleMediaFileSelect(this)">
                         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--gold-light); margin-bottom: 0.35rem;"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
                         <div id="media-file-prompt" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">
                             Click to attach Video or Audio lecture recording
-                        </div>
-                        <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 0.2rem;">
-                            Accepted: .mp4, .webm, .mov, .mkv, .mp3, .wav, .m4a (Max 250MB)
                         </div>
                         <div id="media-file-selected-info" style="display:none; margin-top: 0.65rem; padding: 0.45rem 0.65rem; background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25); border-radius: 6px; font-size: 0.8rem; text-align: left;">
                             <div style="font-weight: 600; color: var(--gold-light); word-break: break-all;" id="media-selected-filename"></div>
@@ -4484,7 +4487,7 @@
             </button>
             <h2 style="display: flex; align-items: center; gap: 0.5rem; color: #ef4444;">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                Confirm PPT Deletion
+                Confirm Chapter Deletion
             </h2>
             <input type="hidden" id="delete-ppt-id" value="">
             <p style="font-size: 0.9rem; margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">
@@ -4497,7 +4500,7 @@
                 <button type="button" class="btn-modal cancel" onclick="closeModal('modal-delete-ppt-confirm')">Cancel</button>
                 <button type="button" class="btn-modal danger" id="btn-confirm-delete-ppt" onclick="submitDeletePpt()" style="background: #dc2626; color: #ffffff; display: inline-flex; align-items: center; gap: 0.4rem;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                    <span>Delete Presentation</span>
+                    <span>Delete</span>
                 </button>
             </div>
         </div>
@@ -5085,6 +5088,9 @@
         </div>
     </div>
 
+    <!-- Custom DOB Calendar Popover -->
+    <div id="dob-calendar-popover" class="dob-calendar-popover" style="display: none;" role="dialog" aria-label="Choose Date of Birth"></div>
+
     <!-- Toast -->
     <div class="toast" id="toast"></div>
 
@@ -5093,8 +5099,8 @@
         <div class="footer-compliance">RESTRICTED • FOR OFFICIAL DEFENCE USE ONLY • AIR-GAPPED ON-PREMISE</div>
     </footer>
 
-    <script src="js/wifi-guard.js?v=20261201_v43"></script>
-    <script src="js/portal.js?v=20261201_v43"></script>
+    <script src="js/wifi-guard.js?v=20261201_v56"></script>
+    <script src="js/portal.js?v=20261201_v56"></script>
     <script>
     // Direct Global Bindings for Bulk User Upload (Guaranteed Zero-Cache Execution)
     window.selectedBulkUserFile = window.selectedBulkUserFile || null;
@@ -5174,11 +5180,11 @@
     };
 
     window.downloadSampleUserCsv = function() {
-        const csvContent = "username,password,firstname,lastname,email,mobile,status,role,courses\n" +
-            "AMC010,Officer@2026!,Vikram,Singh,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n" +
-            "AMC011,Officer@2026!,Pooja,Nair,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n" +
-            "AMC012,Officer@2026!,Rajesh,Sharma,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC;MOJCC\n" +
-            "AMC013,Officer@2026!,Sunita,Verma,sunita.verma@amc.gov.in,+91 94150 12004,No,student,None\n";
+        const csvContent = "username,password,firstname,lastname,dob,email,mobile,status,role,courses\n" +
+            "AMC010,Vikr@1503,Vikram,Singh,1990-03-15,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n" +
+            "AMC011,Pooj@2207,Pooja,Nair,1992-07-22,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n" +
+            "AMC012,Raje@0811,Rajesh,Sharma,1988-11-08,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC;MOJCC\n" +
+            "AMC013,Suni@1201,Sunita,Verma,1991-01-12,sunita.verma@amc.gov.in,+91 94150 12004,No,instituteadmin,\n";
 
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -5420,13 +5426,47 @@
             sampleRows.forEach((rowObj, rIdx) => {
                 const cells = Array.isArray(rowObj) ? rowObj : Object.values(rowObj || {});
                 const rowValInfo = rowValidations[rIdx] || null;
+                let rowIsSuspended = false;
+                let rowIsInstAdmin = false;
+                normHeaders.forEach((nh, hIdx) => {
+                    if (nh.includes('status') || nh.includes('suspend') || nh.includes('active')) {
+                        const sv = String(cells[hIdx] || '').trim().toLowerCase();
+                        if (['no', 'n', 'suspended', 'inactive', 'deactive', '1', 'permanently suspended'].includes(sv)) {
+                            rowIsSuspended = true;
+                        }
+                    }
+                    if (nh.includes('role') || nh.includes('perm')) {
+                        const rChk = validateRoleValue(cells[hIdx]);
+                        if (rChk.isValid && rChk.normalized === 'instituteadmin') {
+                            rowIsInstAdmin = true;
+                        }
+                    }
+                });
+                const dobColIdx = normHeaders.findIndex(nh => nh === 'dob' || nh.includes('dateofbirth') || nh.includes('birthdate') || nh.includes('birthday'));
+                const rowFirstName = (firstColIdx !== -1 && cells[firstColIdx]) ? String(cells[firstColIdx]).trim() : '';
+                const rowDobVal = (dobColIdx !== -1 && cells[dobColIdx]) ? String(cells[dobColIdx]).trim() : '';
+
                 bodyHtml += '<tr>';
                 cells.forEach((val, idx) => {
                     const colKey = normHeaders[idx] || '';
                     let isValid = true;
                     let errMsg = '';
+                    let displayVal = val;
 
-                    if (val === null || val === undefined || String(val).trim().length === 0) {
+                    if (colKey.includes('pass') && (!val || String(val).trim().length === 0) && rowFirstName && rowDobVal && typeof window.generateDefaultOfficerPassword === 'function') {
+                        const autoPwd = window.generateDefaultOfficerPassword(rowFirstName, rowDobVal);
+                        if (autoPwd) {
+                            val = autoPwd;
+                            displayVal = autoPwd;
+                        }
+                    }
+
+                    const isEmptyCell = (val === null || val === undefined || String(val).trim().length === 0);
+
+                    if (isEmptyCell && colKey.includes('course') && (rowIsInstAdmin || rowIsSuspended)) {
+                        isValid = true;
+                        displayVal = '';
+                    } else if (isEmptyCell) {
                         isValid = false;
                         errMsg = 'Required field missing: this field cannot be blank';
                     } else if (colKey.includes('user')) {
@@ -5447,7 +5487,12 @@
                         const pwdChk = validatePasswordSecurityPolicy(val);
                         if (!pwdChk.isValid) {
                             isValid = false;
-                            errMsg = 'Password fails strict security policy: must be min 12 characters with at least 1 uppercase, 1 lowercase, 1 number, and 1 special symbol (!@#$%^&*)';
+                            errMsg = 'Password must be at least 8 characters with uppercase, lowercase, number, and special symbol (e.g. Umes@1201)';
+                        }
+                    } else if (colKey === 'dob' || colKey.includes('dateofbirth') || colKey.includes('birthdate') || colKey.includes('birthday')) {
+                        if (rowValInfo && rowValInfo.errors && rowValInfo.errors.dob) {
+                            isValid = false;
+                            errMsg = rowValInfo.errors.dob;
                         }
                     } else if (colKey.includes('first')) {
                         const sVal = String(val).trim();
@@ -5532,18 +5577,8 @@
                             errMsg = 'Role must be student (Student Officer), courseadmin (Course Admin), or instituteadmin (Institute Admin)';
                         }
                     } else if (colKey.includes('course')) {
-                        let rowIsSuspended = false;
-                        normHeaders.forEach((nh, hIdx) => {
-                            if (nh.includes('status') || nh.includes('suspend') || nh.includes('active')) {
-                                const sv = String(cells[hIdx] || '').trim().toLowerCase();
-                                if (['no', 'n', 'suspended', 'inactive', 'deactive', '1', 'permanently suspended'].includes(sv)) {
-                                    rowIsSuspended = true;
-                                }
-                            }
-                        });
-
-                        const sVal = String(val).trim();
-                        if (!rowIsSuspended && (sVal.length === 0 || sVal.toLowerCase() === 'none' || sVal.toLowerCase() === 'nil' || sVal === '-')) {
+                        const sVal = String(val || '').trim();
+                        if (!rowIsInstAdmin && !rowIsSuspended && (sVal.length === 0 || sVal.toLowerCase() === 'none' || sVal.toLowerCase() === 'nil' || sVal === '-')) {
                             isValid = false;
                             errMsg = 'Assigned courses required for active accounts (e.g. MOBC, MOJCC)';
                         }
@@ -5613,8 +5648,9 @@
                         ? `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.05); color: ${idx === 0 ? 'var(--gold-light)' : 'var(--text-main)'};`
                         : `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(239,68,68,0.4); background: rgba(239,68,68,0.18); color: #fca5a5; font-weight: 700;`;
 
-                    const maskVal = (colKey.includes('pass') && val) ? '••••••••' : val;
-                    bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || 'EMPTY *')}${!isValid ? ' ⚠️' : ''}</td>`;
+                    const maskVal = (colKey.includes('pass') && displayVal) ? '••••••••' : displayVal;
+                    const fallbackEmpty = (colKey.includes('course') && (rowIsInstAdmin || rowIsSuspended)) ? '' : 'EMPTY *';
+                    bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmpty)}${!isValid ? ' ⚠️' : ''}</td>`;
                 });
                 bodyHtml += '</tr>';
             });
@@ -5739,13 +5775,14 @@
 
     function validatePasswordSecurityPolicy(pwd) {
         const s = String(pwd || '');
+        const isDefaultFmt = /^[A-Z][a-z]{1,3}@[0-9]{4}$/.test(s);
         return {
-            length: s.length >= 12,
+            length: s.length >= 8 || isDefaultFmt,
             upper: /[A-Z]/.test(s),
             lower: /[a-z]/.test(s),
             digit: /[0-9]/.test(s),
             special: /[^a-zA-Z0-9]/.test(s),
-            isValid: (s.length >= 12 && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s) && /[^a-zA-Z0-9]/.test(s))
+            isValid: ((s.length >= 8 || isDefaultFmt) && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s) && /[^a-zA-Z0-9]/.test(s))
         };
     }
     window.validatePasswordSecurityPolicy = validatePasswordSecurityPolicy;
@@ -5983,13 +6020,48 @@
 
         sampleRows.forEach(line => {
             const cells = line.split(delimiter).map(c => c.trim().replace(/^["']|["']$/g, ''));
+            let rowIsSuspendedCsv = false;
+            let rowIsInstAdminCsv = false;
+            rawHeaders.forEach((h, hIdx) => {
+                const hk = h.toLowerCase();
+                if (hk.includes('status') || hk.includes('suspend') || hk.includes('active')) {
+                    const sv = (cells[hIdx] || '').toString().trim().toLowerCase();
+                    if (['no', 'n', 'suspended', 'inactive', 'deactive', '1', 'permanently suspended'].includes(sv)) {
+                        rowIsSuspendedCsv = true;
+                    }
+                }
+                if (hk.includes('role') || hk.includes('perm')) {
+                    const rChk = validateRoleValue(cells[hIdx]);
+                    if (rChk.isValid && rChk.normalized === 'instituteadmin') {
+                        rowIsInstAdminCsv = true;
+                    }
+                }
+            });
+            const dobCsvIdx = normHeaders.findIndex(nh => nh === 'dob' || nh.includes('dateofbirth') || nh.includes('birthdate') || nh.includes('birthday'));
+            const csvFirst = (firstColIdx !== -1 && cells[firstColIdx]) ? cells[firstColIdx].trim() : '';
+            const csvDob = (dobCsvIdx !== -1 && cells[dobCsvIdx]) ? cells[dobCsvIdx].trim() : '';
+
             bodyHtml += '<tr>';
             cells.forEach((val, idx) => {
                 const colKey = normHeaders[idx] || '';
                 let isValid = true;
                 let errMsg = '';
+                let displayVal = val;
 
-                if (!val || val.trim().length === 0) {
+                if (colKey.includes('pass') && (!val || val.trim().length === 0) && csvFirst && csvDob && typeof window.generateDefaultOfficerPassword === 'function') {
+                    const genPwd = window.generateDefaultOfficerPassword(csvFirst, csvDob);
+                    if (genPwd) {
+                        val = genPwd;
+                        displayVal = genPwd;
+                    }
+                }
+
+                const isEmptyCsv = (!val || val.trim().length === 0);
+
+                if (isEmptyCsv && colKey.includes('course') && (rowIsInstAdminCsv || rowIsSuspendedCsv)) {
+                    isValid = true;
+                    displayVal = '';
+                } else if (isEmptyCsv) {
                     isValid = false;
                     errMsg = 'Required field missing: this field cannot be blank';
                 } else if (colKey.includes('user')) {
@@ -6009,7 +6081,7 @@
                     const pwdChk = validatePasswordSecurityPolicy(val);
                     if (!pwdChk.isValid) {
                         isValid = false;
-                        errMsg = 'Password fails strict security policy: must be min 12 characters with at least 1 uppercase, 1 lowercase, 1 number, and 1 special symbol (!@#$%^&*)';
+                        errMsg = 'Password must be at least 8 characters with uppercase, lowercase, number, and special symbol (e.g. Umes@1201)';
                     }
                 } else if (colKey.includes('first')) {
                     const sVal = val.trim();
@@ -6095,18 +6167,7 @@
                         errMsg = 'Role must be student (Student Officer), courseadmin (Course Admin), or instituteadmin (Institute Admin)';
                     }
                 } else if (colKey.includes('course')) {
-                    let rowIsSuspended = false;
-                    rawHeaders.forEach((h, hIdx) => {
-                        const hk = h.toLowerCase();
-                        if (hk.includes('status') || hk.includes('suspend') || hk.includes('active')) {
-                            const sv = (cells[hIdx] || '').toString().trim().toLowerCase();
-                            if (['no', 'n', 'suspended', 'inactive', 'deactive', '1', 'permanently suspended'].includes(sv)) {
-                                rowIsSuspended = true;
-                            }
-                        }
-                    });
-
-                    if (!rowIsSuspended && (val.trim().length === 0 || val.trim().toLowerCase() === 'none')) {
+                    if (!rowIsInstAdminCsv && !rowIsSuspendedCsv && (val.trim().length === 0 || val.trim().toLowerCase() === 'none')) {
                         isValid = false;
                         errMsg = 'Assigned courses required for active accounts (e.g. MOBC, MOJCC)';
                     }
@@ -6139,8 +6200,9 @@
                     ? `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.05); color: ${idx === 0 ? 'var(--gold-light)' : 'var(--text-main)'};`
                     : `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(239,68,68,0.4); background: rgba(239,68,68,0.18); color: #fca5a5; font-weight: 700;`;
 
-                const maskVal = (colKey.includes('pass') && val) ? '••••••••' : val;
-                bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || 'EMPTY *')}${!isValid ? ' ⚠️' : ''}</td>`;
+                const maskVal = (colKey.includes('pass') && displayVal) ? '••••••••' : displayVal;
+                const fallbackEmptyCsv = (colKey.includes('course') && (rowIsInstAdminCsv || rowIsSuspendedCsv)) ? '' : 'EMPTY *';
+                bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmptyCsv)}${!isValid ? ' ⚠️' : ''}</td>`;
             });
             bodyHtml += '</tr>';
         });

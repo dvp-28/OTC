@@ -308,10 +308,11 @@ function get_redis_connection(): ?Redis {
     return $redis;
 }
 
-// Server-side password policy validator enforcing 12+ chars and complexity (SEC-A06)
+// Server-side password policy validator enforcing complexity (SEC-A06)
 function validate_password_policy(string $password, ?string &$errorMsg = null): bool {
-    if (strlen($password) < 12) {
-        $errorMsg = 'Password must be at least 12 characters long';
+    $isDefaultFmt = (bool)preg_match('/^[A-Z][a-z]{1,3}@[0-9]{4}$/', $password);
+    if (!$isDefaultFmt && strlen($password) < 8) {
+        $errorMsg = 'Password must be at least 8 characters long (e.g. Umes@1201)';
         return false;
     }
     if (!preg_match('/[a-z]/', $password)) {

@@ -399,8 +399,6 @@ function applyRoleUI() {
         document.querySelectorAll('.tab-admin-only, .menu-admin-only').forEach(el => el.style.display = '');
         const addCourseBtnWrapper = document.getElementById('inst-add-course-btn-wrapper');
         if (addCourseBtnWrapper) addCourseBtnWrapper.style.display = 'block';
-        const addCatBtnWrapper = document.getElementById('inst-add-category-btn-wrapper');
-        if (addCatBtnWrapper) addCatBtnWrapper.style.display = 'block';
     }
 
     // Unified Image Management icon (Add & Delete) for Previous & Current Commanders (Institute Admin only)
@@ -710,28 +708,103 @@ function populateCategoryDropdowns() {
         if (html) editCatSelect.innerHTML = html;
     }
 
-    // 4. Update Add Category Parent Select (#add-category-parent)
-    const parentSelect = document.getElementById('add-category-parent');
-    if (parentSelect) {
-        let html = '<option value="2">Officers Training College (OTC)</option><option value="0">Root Category</option>';
-        courseCategories.forEach(cat => {
-            if (cat.id != 2 && cat.parent == 0) {
-                html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
-            }
+    // 4. Update Manage Category list inside Add Course Category modal
+    renderManageCategoriesList();
+}
+
+function renderManageCategoriesList() {
+    const listEl = document.getElementById('manage-categories-list');
+    if (!listEl) return;
+
+    const visibleCats = (courseCategories || []).filter(cat => {
+        if (cat.id == 1 && cat.name === 'Category 1') return false;
+        if (cat.id == 2 && (cat.name || '').includes('AMC Centre')) return false;
+        return parseInt(cat.id, 10) > 2;
+    });
+
+    if (visibleCats.length === 0) {
+        listEl.innerHTML = '<div style="padding: 0.65rem 0.25rem; font-size: 0.82rem; color: var(--text-muted); text-align: center;">No categories available</div>';
+        return;
+    }
+
+    listEl.innerHTML = visibleCats.map(cat => {
+        const cid = parseInt(cat.id, 10);
+        const count = parseInt(cat.course_count || 0, 10);
+        const safeName = escJs(cat.name || '');
+        const hasCourses = count > 0;
+        const delStyle = hasCourses
+            ? 'width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.06); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 6px; cursor: not-allowed; opacity: 0.45; flex: 0 0 auto;'
+            : 'width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; cursor: pointer; flex: 0 0 auto;';
+        const delTitle = hasCourses
+            ? `Cannot delete (${count} course${count === 1 ? '' : 's'} assigned)`
+            : 'Delete Category';
+        return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border-subtle);">
+                <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                    <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(cat.name)}</span>
+                    <span style="font-size: 0.72rem; color: var(--text-muted); white-space: nowrap;">(${count} ${count === 1 ? 'course' : 'courses'})</span>
+                </div>
+                <button type="button" onclick="confirmDeleteCategory(${cid}, '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(cat.name)}" style="${delStyle}">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                </button>
+            </div>
+        `;
+    }).join('');
+}
+
+function confirmDeleteCategory(catId, catName, courseCount) {
+    if (parseInt(courseCount || 0, 10) > 0) {
+        showToast(`Cannot delete "${catName}" because ${courseCount} course(s) are assigned to it.`, 'warning');
+        return;
+    }
+    const idEl = document.getElementById('delete-category-id');
+    const dispEl = document.getElementById('delete-category-name-display');
+    if (idEl) idEl.value = String(catId);
+    if (dispEl) dispEl.textContent = `"${catName}"`;
+    const confirmModal = document.getElementById('modal-delete-category-confirm');
+    if (confirmModal) confirmModal.classList.add('visible');
+}
+window.confirmDeleteCategory = confirmDeleteCategory;
+
+async function submitDeleteCategory() {
+    const catId = parseInt(document.getElementById('delete-category-id')?.value || '0', 10);
+    if (!catId) return;
+
+    const btn = document.getElementById('btn-confirm-delete-category');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Deleting...';
+    }
+    try {
+        const res = await fetch('/api/categories/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category_id: catId })
         });
-        parentSelect.innerHTML = html;
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(data.message || 'Category deleted successfully', 'success');
+            closeModal('modal-delete-category-confirm');
+            await loadCategories();
+            await loadCourses();
+        } else {
+            showToast(data.message || 'Failed to delete category', 'error');
+        }
+    } catch (err) {
+        showToast('Network error while deleting category', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Delete</span>';
+        }
     }
 }
+window.submitDeleteCategory = submitDeleteCategory;
 
 function openAddCategoryModal() {
     const nameInput = document.getElementById('add-category-name');
-    const codeInput = document.getElementById('add-category-code');
-    const descInput = document.getElementById('add-category-desc');
-    const parentSelect = document.getElementById('add-category-parent');
     if (nameInput) nameInput.value = '';
-    if (codeInput) codeInput.value = '';
-    if (descInput) descInput.value = '';
-    if (parentSelect) parentSelect.value = '2';
+    renderManageCategoriesList();
     const modal = document.getElementById('modal-add-category');
     if (modal) modal.classList.add('visible');
     setTimeout(() => { if (nameInput) nameInput.focus(); }, 100);
@@ -739,15 +812,9 @@ function openAddCategoryModal() {
 
 async function submitAddCategory() {
     const nameInput = document.getElementById('add-category-name');
-    const codeInput = document.getElementById('add-category-code');
-    const descInput = document.getElementById('add-category-desc');
-    const parentSelect = document.getElementById('add-category-parent');
     const submitBtn = document.getElementById('btn-submit-add-category');
 
     const name = nameInput ? nameInput.value.trim() : '';
-    const code = codeInput ? codeInput.value.trim() : '';
-    const description = descInput ? descInput.value.trim() : '';
-    const parent = parentSelect ? parseInt(parentSelect.value) : 2;
 
     if (!name) {
         showToast('Please enter a Category Name', 'error');
@@ -764,11 +831,12 @@ async function submitAddCategory() {
         const res = await fetch('/api/categories/create', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, idnumber: code, description, parent })
+            body: JSON.stringify({ name, parent: 2 })
         });
         const data = await res.json();
         if (data.status === 'success') {
             showToast(`Category "${name}" created successfully`, 'success');
+            if (nameInput) nameInput.value = '';
             closeModal('modal-add-category');
             await loadCategories();
             await loadCourses();
@@ -801,8 +869,18 @@ async function loadCourses() {
     }
 }
 
+let dashboardCoursesCurrentPage = 1;
+const dashboardCoursesPageSize = 20;
+
+function changeDashboardCoursesPage(newPage) {
+    dashboardCoursesCurrentPage = newPage;
+    renderDashboardMockupGrid();
+}
+window.changeDashboardCoursesPage = changeDashboardCoursesPage;
+
 function renderDashboardMockupGrid() {
     const grid = document.getElementById('dashboard-courses-grid');
+    const paginationContainer = document.getElementById('dashboard-pagination-container');
     if (!grid) return;
     grid.innerHTML = '';
 
@@ -830,6 +908,7 @@ function renderDashboardMockupGrid() {
     }
 
     if (displayCourses.length === 0) {
+        if (paginationContainer) paginationContainer.innerHTML = '';
         grid.innerHTML = `
             <div style="grid-column: 1 / -1; text-align: center; padding: 3rem 1.5rem; background: var(--bg-card); border: 1px dashed var(--border-subtle); border-radius: 12px; color: var(--text-muted);">
                 <div style="font-weight: 600; font-size: 0.95rem; color: var(--text-main); margin-bottom: 0.35rem;">No Active Batches</div>
@@ -839,7 +918,16 @@ function renderDashboardMockupGrid() {
         return;
     }
 
-    displayCourses.forEach((c) => {
+    const totalCourses = displayCourses.length;
+    const totalPages = Math.max(1, Math.ceil(totalCourses / dashboardCoursesPageSize));
+    if (dashboardCoursesCurrentPage > totalPages) dashboardCoursesCurrentPage = totalPages;
+    if (dashboardCoursesCurrentPage < 1) dashboardCoursesCurrentPage = 1;
+
+    const startIndex = (dashboardCoursesCurrentPage - 1) * dashboardCoursesPageSize;
+    const endIndex = Math.min(startIndex + dashboardCoursesPageSize, totalCourses);
+    const pageCourses = displayCourses.slice(startIndex, endIndex);
+
+    pageCourses.forEach((c) => {
         const enrolledCount = c.enrolled_count !== undefined ? c.enrolled_count : 0;
         const educator = {
             name: (c.educator_name && c.educator_name !== 'Directing Staff') ? c.educator_name : 'Not Assigned',
@@ -911,6 +999,19 @@ function renderDashboardMockupGrid() {
         `;
         grid.appendChild(card);
     });
+
+    if (paginationContainer) {
+        paginationContainer.innerHTML = buildPaginationBarHtml({
+            currentPage: dashboardCoursesCurrentPage,
+            totalItems: totalCourses,
+            pageSize: dashboardCoursesPageSize,
+            itemSingular: 'course',
+            itemPlural: 'courses',
+            onPageChangeFn: 'changeDashboardCoursesPage',
+            barClass: 'dashboard-pagination-bar',
+            barStyle: 'display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem; padding: 0.75rem 1rem; background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 10px; flex-wrap: wrap; gap: 0.75rem;'
+        });
+    }
 }
 
 let activeEnrolledCourseId = 0;
@@ -938,7 +1039,7 @@ async function openCourseEnrolledModal(courseId) {
 
     if (titleEl) {
         const span = titleEl.querySelector('span');
-        if (span) span.textContent = `Enrolled Students — ${activeEnrolledCourseDisplayTitle}`;
+        if (span) span.textContent = 'Enrolled Students';
     }
 
     if (addBtn) {
@@ -1160,6 +1261,9 @@ async function submitAddCourseStudent() {
 
         await refreshCourseEnrolledModal();
         await loadCourses();
+        if (currentUser && currentUser.role === 'instituteadmin' && typeof loadUsers === 'function') {
+            loadUsers();
+        }
 
         if (!hasFatalError) {
             showToast(messages.join(' • ') || 'Students assigned successfully', 'success');
@@ -1214,6 +1318,9 @@ async function submitRemoveCourseStudent() {
             closeModal('modal-remove-course-student-confirm');
             await refreshCourseEnrolledModal();
             await loadCourses();
+            if (currentUser && currentUser.role === 'instituteadmin' && typeof loadUsers === 'function') {
+                loadUsers();
+            }
         } else {
             showToast(data.message || 'Failed to remove student', 'error');
         }
@@ -1400,8 +1507,6 @@ async function openClassroom(courseId) {
     }
     if (course) {
         const courseDisplayName = course.shortname + ' - ' + course.fullname;
-        const titleEl = document.getElementById('classroom-course-title');
-        if (titleEl) titleEl.textContent = courseDisplayName;
         const cardHeaderTitle = document.getElementById('classroom-card-header-title');
         if (cardHeaderTitle) cardHeaderTitle.textContent = courseDisplayName;
         const sideEl = document.getElementById('sidebar-course-name');
@@ -1540,6 +1645,9 @@ function playPptVideo(pptId, pptTitle) {
     // Update section/chapter title in classroom header
     const secTitle = document.getElementById('classroom-section-title');
     if (secTitle) secTitle.textContent = activePlayingPptTitle;
+
+    const topBar = document.getElementById('classroom-top-bar');
+    if (topBar) topBar.style.display = 'flex';
 
     // Find the PPT object from loaded cache
     const ppt = currentLoadedPpts.find(p => parseInt(p.id) === activePlayingPptId);
@@ -1687,6 +1795,12 @@ function closeClassroomVideo() {
 
     const backBtn = document.getElementById('classroom-back-to-ppts-btn');
     if (backBtn) backBtn.style.display = 'none';
+
+    const secTitle = document.getElementById('classroom-section-title');
+    if (secTitle) secTitle.textContent = '';
+
+    const topBar = document.getElementById('classroom-top-bar');
+    if (topBar) topBar.style.display = 'none';
 
     // Reveal the PPT Library card below
     const pptCard = document.getElementById('classroom-ppt-card');
@@ -2334,13 +2448,9 @@ async function loadCoursePpts(courseId) {
         if (data.status === 'success') {
             if (data.course) {
                 const courseDisplayName = `${data.course.shortname} - ${data.course.fullname}`;
-                const titleEl = document.getElementById('classroom-course-title');
                 const cardHeaderTitle = document.getElementById('classroom-card-header-title');
                 const sideEl = document.getElementById('sidebar-course-name');
                 const pptSub = document.getElementById('classroom-ppt-subhead');
-                if (titleEl) {
-                    titleEl.textContent = courseDisplayName;
-                }
                 if (cardHeaderTitle) {
                     cardHeaderTitle.textContent = courseDisplayName;
                 }
@@ -2516,7 +2626,7 @@ function renderCoursePpts(ppts, canUpload) {
                 <tr>
                     <th style="min-width: 220px; text-align: left;">Chapter Name</th>
                     <th style="width: 170px; min-width: 150px; text-align: left;">Course Status</th>
-                    <th style="width: 180px; min-width: 160px; text-align: left;">Upload Date & Time</th>
+                    <th style="width: 180px; min-width: 160px; text-align: left;">Modified</th>
                     <th style="width: 1%; white-space: nowrap; text-align: right; padding-right: 1.25rem;">Action</th>
                 </tr>
             </thead>
@@ -2572,7 +2682,6 @@ function renderCoursePpts(ppts, canUpload) {
                                 <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${p.id}, 'video', event, ${p.has_media ? 'true' : 'false'})">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
                                     <span>Download Video</span>
-                                    ${!p.has_media ? '<span class="download-na-badge">N/A</span>' : ''}
                                 </button>
                                 <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset(${p.id}, 'all', event)">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
@@ -2748,14 +2857,7 @@ function handlePptFileSelect(input) {
 
     if (input.files && input.files[0]) {
         const file = input.files[0];
-        const ext = file.name.split('.').pop().toLowerCase();
-
-        if (ext !== 'ppt' && ext !== 'pptx') {
-            showToast('Invalid file format. Only .ppt and .pptx files are allowed.', 'error');
-            input.value = '';
-            if (selInfo) selInfo.style.display = 'none';
-            return;
-        }
+        const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : 'file';
 
         if (file.size > 50 * 1024 * 1024) {
             showToast('File exceeds 50MB limit', 'error');
@@ -3042,7 +3144,7 @@ async function submitAddPpt() {
     const hasMedia = (mediaInput && mediaInput.files && mediaInput.files[0]);
 
     if (!isUpdate && !hasPpt && !hasMedia) {
-        showToast('Please attach a file (.ppt/.pptx) or chapter video/audio', 'error');
+        showToast('Please attach a file or chapter video/audio', 'error');
         return;
     }
 
@@ -3061,13 +3163,7 @@ async function submitAddPpt() {
     formData.append('title', title);
 
     if (hasPpt) {
-        const file = fileInput.files[0];
-        const ext = file.name.split('.').pop().toLowerCase();
-        if (ext !== 'ppt' && ext !== 'pptx') {
-            showToast('Invalid file format. Only .ppt and .pptx are supported.', 'error');
-            return;
-        }
-        formData.append('file', file);
+        formData.append('file', fileInput.files[0]);
     }
 
     if (hasMedia) {
@@ -3253,7 +3349,7 @@ async function submitDeletePpt() {
     } finally {
         if (btn) {
             btn.disabled = false;
-            btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Delete Presentation</span>';
+            btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Delete</span>';
         }
     }
 }
@@ -3488,6 +3584,275 @@ function resetUserFormPasswordVisibility() {
     toggleBtn.setAttribute('aria-label', 'Show password');
 }
 
+function generateDefaultOfficerPassword(name, dobVal) {
+    const cleanName = String(name || '').replace(/[^a-zA-Z]/g, '');
+    const normDob = normalizeDobForInput(dobVal);
+    if (!cleanName || !normDob) return '';
+    const raw4 = cleanName.slice(0, 4);
+    const prefix = raw4.charAt(0).toUpperCase() + raw4.slice(1).toLowerCase();
+    const parts = normDob.split('-');
+    if (parts.length !== 3) return '';
+    const ddmm = parts[2].padStart(2, '0') + parts[1].padStart(2, '0');
+    return `${prefix}@${ddmm}`;
+}
+window.generateDefaultOfficerPassword = generateDefaultOfficerPassword;
+
+let userFormPasswordManuallyEdited = false;
+
+function maybeAutoFillCreateUserPassword() {
+    const userId = document.getElementById('user-form-id')?.value;
+    if (userId || userFormPasswordManuallyEdited) return;
+    const fname = document.getElementById('user-form-firstname')?.value || '';
+    const dobVal = document.getElementById('user-form-dob')?.value || '';
+    const pwdInput = document.getElementById('user-form-password');
+    if (!pwdInput) return;
+    const gen = generateDefaultOfficerPassword(fname, dobVal);
+    if (gen) {
+        pwdInput.value = gen;
+    }
+}
+
+let dobCalViewYear = new Date().getFullYear();
+let dobCalViewMonth = new Date().getMonth();
+
+function formatDobIsoToDisplay(iso) {
+    const norm = normalizeDobForInput(iso);
+    if (!norm) return '';
+    const p = norm.split('-');
+    return `${p[2]}-${p[1]}-${p[0]}`;
+}
+
+function parseDobDisplayToIso(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    const dmy = str.match(/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/);
+    if (!dmy) return '';
+    const d = parseInt(dmy[1], 10);
+    const m = parseInt(dmy[2], 10);
+    const y = parseInt(dmy[3], 10);
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+    const dt = new Date(y, m - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== (m - 1) || dt.getDate() !== d) return '';
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function setUserFormDob(val, keepDisplayText = false) {
+    const hiddenEl = document.getElementById('user-form-dob');
+    const displayEl = document.getElementById('user-form-dob-display');
+    const iso = normalizeDobForInput(val);
+    if (hiddenEl) hiddenEl.value = iso;
+    if (displayEl && !keepDisplayText) {
+        displayEl.value = iso ? formatDobIsoToDisplay(iso) : '';
+    }
+    if (iso) {
+        const p = iso.split('-');
+        dobCalViewYear = parseInt(p[0], 10);
+        dobCalViewMonth = parseInt(p[1], 10) - 1;
+    }
+    maybeAutoFillCreateUserPassword();
+}
+
+function closeDobCalendar() {
+    const pop = document.getElementById('dob-calendar-popover');
+    if (pop) pop.style.display = 'none';
+}
+
+function positionDobCalendar() {
+    const pop = document.getElementById('dob-calendar-popover');
+    const wrap = document.getElementById('dob-picker-wrapper');
+    if (!pop || !wrap || pop.style.display === 'none') return;
+    const rect = wrap.getBoundingClientRect();
+    const popW = pop.offsetWidth || 276;
+    const popH = pop.offsetHeight || 290;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - popW - 8);
+    let top = rect.bottom + 6;
+    if (top + popH > window.innerHeight - 10 && (rect.top - popH - 6) >= 10) {
+        top = rect.top - popH - 6;
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+}
+
+function renderDobCalendar() {
+    const pop = document.getElementById('dob-calendar-popover');
+    if (!pop) return;
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const currentYear = new Date().getFullYear();
+    const minYear = Math.min(1940, dobCalViewYear);
+    const maxYear = Math.max(currentYear + 2, dobCalViewYear);
+
+    const selectedIso = document.getElementById('user-form-dob')?.value || '';
+    const today = new Date();
+    const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+    const firstDay = new Date(dobCalViewYear, dobCalViewMonth, 1).getDay();
+    const daysInMonth = new Date(dobCalViewYear, dobCalViewMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(dobCalViewYear, dobCalViewMonth, 0).getDate();
+
+    let monthOptions = '';
+    monthNames.forEach((mn, idx) => {
+        monthOptions += `<option value="${idx}" ${idx === dobCalViewMonth ? 'selected' : ''}>${mn}</option>`;
+    });
+
+    let yearOptions = '';
+    for (let y = maxYear; y >= minYear; y--) {
+        yearOptions += `<option value="${y}" ${y === dobCalViewYear ? 'selected' : ''}>${y}</option>`;
+    }
+
+    let cellsHtml = '';
+    for (let i = firstDay - 1; i >= 0; i--) {
+        const d = prevMonthDays - i;
+        const mDate = new Date(dobCalViewYear, dobCalViewMonth - 1, d);
+        const iso = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}-${String(mDate.getDate()).padStart(2, '0')}`;
+        cellsHtml += `<button type="button" class="dob-cal-day other-month ${iso === selectedIso ? 'selected' : ''}" onclick="selectDobCalendarDate('${iso}')">${d}</button>`;
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+        const iso = `${dobCalViewYear}-${String(dobCalViewMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const cls = ['dob-cal-day'];
+        if (iso === todayIso) cls.push('today');
+        if (iso === selectedIso) cls.push('selected');
+        cellsHtml += `<button type="button" class="${cls.join(' ')}" onclick="selectDobCalendarDate('${iso}')">${d}</button>`;
+    }
+    const totalCells = firstDay + daysInMonth;
+    const trailing = (7 - (totalCells % 7)) % 7;
+    for (let d = 1; d <= trailing; d++) {
+        const mDate = new Date(dobCalViewYear, dobCalViewMonth + 1, d);
+        const iso = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}-${String(mDate.getDate()).padStart(2, '0')}`;
+        cellsHtml += `<button type="button" class="dob-cal-day other-month ${iso === selectedIso ? 'selected' : ''}" onclick="selectDobCalendarDate('${iso}')">${d}</button>`;
+    }
+
+    pop.innerHTML = `
+        <div class="dob-cal-header">
+            <div class="dob-cal-selects">
+                <select class="dob-cal-select" aria-label="Month" onchange="changeDobCalendarMonthYear(this.value, null)">${monthOptions}</select>
+                <select class="dob-cal-select" aria-label="Year" onchange="changeDobCalendarMonthYear(null, this.value)">${yearOptions}</select>
+            </div>
+            <div class="dob-cal-nav-group">
+                <button type="button" class="dob-cal-nav-btn" onclick="stepDobCalendarMonth(-1)" title="Previous Month" aria-label="Previous Month">&#8249;</button>
+                <button type="button" class="dob-cal-nav-btn" onclick="stepDobCalendarMonth(1)" title="Next Month" aria-label="Next Month">&#8250;</button>
+            </div>
+        </div>
+        <div class="dob-cal-weekdays">
+            <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+        </div>
+        <div class="dob-cal-days">${cellsHtml}</div>
+        <div class="dob-cal-footer">
+            <button type="button" class="dob-cal-action-btn" onclick="clearDobCalendarDate()">Clear</button>
+            <button type="button" class="dob-cal-action-btn" onclick="selectDobCalendarDate('${todayIso}')">Today</button>
+        </div>
+    `;
+    positionDobCalendar();
+}
+
+function toggleDobCalendar(e) {
+    if (e) e.stopPropagation();
+    const pop = document.getElementById('dob-calendar-popover');
+    if (!pop) return;
+    if (pop.style.display === 'block') {
+        closeDobCalendar();
+        return;
+    }
+    const curIso = document.getElementById('user-form-dob')?.value || '';
+    if (curIso) {
+        const p = curIso.split('-');
+        dobCalViewYear = parseInt(p[0], 10);
+        dobCalViewMonth = parseInt(p[1], 10) - 1;
+    } else {
+        dobCalViewYear = 1995;
+        dobCalViewMonth = 0;
+    }
+    pop.style.display = 'block';
+    renderDobCalendar();
+}
+window.toggleDobCalendar = toggleDobCalendar;
+
+function stepDobCalendarMonth(delta) {
+    const dt = new Date(dobCalViewYear, dobCalViewMonth + delta, 1);
+    dobCalViewYear = dt.getFullYear();
+    dobCalViewMonth = dt.getMonth();
+    renderDobCalendar();
+}
+window.stepDobCalendarMonth = stepDobCalendarMonth;
+
+function changeDobCalendarMonthYear(mVal, yVal) {
+    if (mVal !== null && mVal !== undefined) dobCalViewMonth = parseInt(mVal, 10);
+    if (yVal !== null && yVal !== undefined) dobCalViewYear = parseInt(yVal, 10);
+    renderDobCalendar();
+}
+window.changeDobCalendarMonthYear = changeDobCalendarMonthYear;
+
+function selectDobCalendarDate(iso) {
+    setUserFormDob(iso);
+    closeDobCalendar();
+}
+window.selectDobCalendarDate = selectDobCalendarDate;
+
+function clearDobCalendarDate() {
+    setUserFormDob('');
+    closeDobCalendar();
+}
+window.clearDobCalendarDate = clearDobCalendarDate;
+
+document.addEventListener('DOMContentLoaded', () => {
+    const fnEl = document.getElementById('user-form-firstname');
+    const dobDisplayEl = document.getElementById('user-form-dob-display');
+    const pwdEl = document.getElementById('user-form-password');
+    const userModalBox = document.querySelector('#modal-user-form .modal-box');
+
+    if (fnEl) fnEl.addEventListener('input', maybeAutoFillCreateUserPassword);
+    if (dobDisplayEl) {
+        dobDisplayEl.addEventListener('input', (e) => {
+            const rawDigits = e.target.value.replace(/\D/g, '').slice(0, 8);
+            let formatted = rawDigits;
+            if (rawDigits.length > 4) {
+                formatted = `${rawDigits.slice(0, 2)}-${rawDigits.slice(2, 4)}-${rawDigits.slice(4)}`;
+            } else if (rawDigits.length > 2) {
+                formatted = `${rawDigits.slice(0, 2)}-${rawDigits.slice(2)}`;
+            }
+            if (e.target.value !== formatted) {
+                e.target.value = formatted;
+            }
+            const parsedIso = parseDobDisplayToIso(formatted);
+            if (parsedIso) {
+                setUserFormDob(parsedIso, true);
+                const pop = document.getElementById('dob-calendar-popover');
+                if (pop && pop.style.display === 'block') renderDobCalendar();
+            } else {
+                const hiddenEl = document.getElementById('user-form-dob');
+                if (hiddenEl) hiddenEl.value = '';
+            }
+        });
+        dobDisplayEl.addEventListener('blur', (e) => {
+            const val = e.target.value.trim();
+            if (!val) {
+                setUserFormDob('');
+            } else {
+                const iso = parseDobDisplayToIso(val);
+                if (iso) setUserFormDob(iso);
+            }
+        });
+    }
+    if (pwdEl) {
+        pwdEl.addEventListener('input', () => {
+            userFormPasswordManuallyEdited = (pwdEl.value.trim().length > 0);
+        });
+    }
+    if (userModalBox) {
+        userModalBox.addEventListener('scroll', closeDobCalendar);
+    }
+    document.addEventListener('click', (e) => {
+        const pop = document.getElementById('dob-calendar-popover');
+        const wrap = document.getElementById('dob-picker-wrapper');
+        if (pop && pop.style.display === 'block' && !pop.contains(e.target) && (!wrap || !wrap.contains(e.target))) {
+            closeDobCalendar();
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeDobCalendar();
+    });
+    window.addEventListener('resize', positionDobCalendar);
+});
+
 function toggleUserCoursesFieldByRole() {
     const roleSelect = document.getElementById('user-form-role');
     const coursesGroup = document.getElementById('user-form-courses-group');
@@ -3498,6 +3863,7 @@ window.toggleUserCoursesFieldByRole = toggleUserCoursesFieldByRole;
 
 function openCreateUserModal() {
     resetUserFormPasswordVisibility();
+    userFormPasswordManuallyEdited = false;
     document.getElementById('modal-user-title').innerHTML = `
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="17" y1="11" x2="23" y2="11"></line></svg>
         Add New User
@@ -3512,8 +3878,8 @@ function openCreateUserModal() {
     document.getElementById('user-form-lastname').value = '';
     document.getElementById('user-form-email').value = '';
     document.getElementById('user-form-phone').value = '';
-    const dobInput = document.getElementById('user-form-dob');
-    if (dobInput) dobInput.value = '';
+    setUserFormDob('');
+    closeDobCalendar();
     document.getElementById('user-form-suspended').value = '0';
     document.getElementById('user-form-role').value = 'student';
     toggleUserCoursesFieldByRole();
@@ -3552,8 +3918,8 @@ function openEditUserModal(userId) {
     document.getElementById('user-form-lastname').value = user.lastname || '';
     document.getElementById('user-form-email').value = user.email || '';
     document.getElementById('user-form-phone').value = formatMobileNumber(user.mobile || user.phone1 || user.phone2);
-    const dobInput = document.getElementById('user-form-dob');
-    if (dobInput) dobInput.value = normalizeDobForInput(user.dob);
+    setUserFormDob(user.dob);
+    closeDobCalendar();
     document.getElementById('user-form-suspended').value = user.suspended || '0';
 
     // Primary role
@@ -3567,7 +3933,7 @@ function openEditUserModal(userId) {
     document.getElementById('user-form-role').value = primaryRole;
     toggleUserCoursesFieldByRole();
 
-    renderCoursesChecklist(user.assigned_courses || []);
+    renderCoursesChecklist(user.assigned_courses || user.course_ids || []);
     document.getElementById('modal-user-form').classList.add('visible');
 }
 
@@ -3620,15 +3986,24 @@ async function submitUserForm() {
     const isCreate = !userId;
 
     const username = document.getElementById('user-form-username').value.trim();
-    const password = document.getElementById('user-form-password').value;
+    let password = document.getElementById('user-form-password').value;
     const firstname = document.getElementById('user-form-firstname').value.trim();
     const lastname = document.getElementById('user-form-lastname').value.trim();
     const email = document.getElementById('user-form-email').value.trim();
     const rawPhone = document.getElementById('user-form-phone').value.trim();
     const phone = rawPhone ? formatMobileNumber(rawPhone) : '';
-    const dob = (document.getElementById('user-form-dob')?.value || '').trim();
+    const dobDisplayRaw = (document.getElementById('user-form-dob-display')?.value || '').trim();
+    const dob = (document.getElementById('user-form-dob')?.value || '').trim() || parseDobDisplayToIso(dobDisplayRaw);
+    if (dobDisplayRaw && !dob) {
+        showToast('Please enter a valid Date of Birth in DD-MM-YYYY format', 'error');
+        return;
+    }
     const suspended = parseInt(document.getElementById('user-form-suspended').value);
     const role = document.getElementById('user-form-role').value;
+
+    if (isCreate && !password && firstname && dob) {
+        password = generateDefaultOfficerPassword(firstname, dob);
+    }
 
     if (isCreate) {
         if (!username || !password || !firstname || !lastname || !email) {
@@ -3696,7 +4071,8 @@ async function submitUserForm() {
         if (role !== 'instituteadmin') {
             const checkedBoxes = Array.from(document.querySelectorAll('.user-course-checkbox:checked')).map(cb => parseInt(cb.value));
             const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
-            const originalCourseIds = (originalUser && originalUser.assigned_courses) ? originalUser.assigned_courses.map(id => parseInt(id)) : [];
+            const existingRaw = originalUser ? (originalUser.assigned_courses || originalUser.course_ids || []) : [];
+            const originalCourseIds = existingRaw.map(id => parseInt(id, 10));
 
             // Courses to add
             const toAdd = checkedBoxes.filter(cid => !originalCourseIds.includes(cid));
@@ -3722,7 +4098,7 @@ async function submitUserForm() {
 
         showToast(`User ${isCreate ? 'created' : 'updated'} successfully`, 'success');
         closeModal('modal-user-form');
-        loadUsers();
+        await Promise.all([loadUsers(), loadCourses()]);
     } catch (e) {
         showToast('Connection error: ' + e.message, 'error');
     }
@@ -3906,6 +4282,9 @@ async function submitEditCourse() {
             showToast('Course updated successfully', 'success');
             closeModal('modal-edit-course');
             await loadCourses();
+            if (currentUser && currentUser.role === 'instituteadmin' && typeof loadUsers === 'function') {
+                loadUsers();
+            }
         } else {
             showToast(data.message || 'Failed to update course', 'error');
         }
@@ -3986,6 +4365,9 @@ function openModal(id) {
 }
 
 function closeModal(id) {
+    if (id === 'modal-user-form' && typeof closeDobCalendar === 'function') {
+        closeDobCalendar();
+    }
     const modal = document.getElementById(id);
     if (modal) modal.classList.remove('visible');
     updateBodyScrollState();

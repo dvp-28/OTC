@@ -1840,6 +1840,8 @@ body {
   cursor: pointer;
   outline: none;
   border: 1px solid;
+  text-align: center;
+  text-align-last: center;
   transition: var(--transition-fast);
 }
 
@@ -4048,6 +4050,242 @@ body.theme-light .badge-status-active {
 
 [data-theme="light"] .onedrive-progress-track {
   background: #e2e8f0 !important;
+}
+
+/* Custom DOB Input & Calendar Popover */
+.dob-picker-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+#user-form-dob-display {
+  padding-right: 2.75rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+.dob-calendar-btn {
+  position: absolute;
+  right: 0.45rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.dob-calendar-btn:hover {
+  background: rgba(212, 175, 55, 0.15);
+  color: var(--gold-light);
+}
+
+.dob-calendar-popover {
+  position: fixed;
+  z-index: 2500;
+  width: 276px;
+  background: #111827;
+  color: #f8fafc;
+  border: 1px solid rgba(212, 175, 55, 0.35);
+  border-radius: 12px;
+  padding: 0.75rem;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.dob-cal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+
+.dob-cal-selects {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1;
+}
+
+.dob-cal-select {
+  appearance: auto !important;
+  -webkit-appearance: auto !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  background-image: none !important;
+  color: inherit !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  border-radius: 6px !important;
+  padding: 0.22rem 0.35rem !important;
+  font-size: 0.78rem !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+}
+
+.dob-cal-nav-group {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.dob-cal-nav-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.dob-cal-nav-btn:hover {
+  background: rgba(212, 175, 55, 0.16);
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
+.dob-cal-weekdays,
+.dob-cal-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.dob-cal-weekdays span {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #94a3b8;
+  padding: 0.25rem 0;
+}
+
+.dob-cal-day {
+  height: 30px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.dob-cal-day:hover {
+  background: rgba(212, 175, 55, 0.18);
+}
+
+.dob-cal-day.other-month {
+  color: #64748b;
+  opacity: 0.65;
+}
+
+.dob-cal-day.today {
+  border-color: rgba(212, 175, 55, 0.65);
+  font-weight: 700;
+}
+
+.dob-cal-day.selected {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #2563eb !important;
+  font-weight: 700;
+}
+
+.dob-cal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.dob-cal-action-btn {
+  background: transparent;
+  border: none;
+  color: #60a5fa;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+}
+
+.dob-cal-action-btn:hover {
+  background: rgba(59, 130, 246, 0.12);
+}
+
+[data-theme="light"] .dob-calendar-btn {
+  color: #475569;
+}
+
+[data-theme="light"] .dob-calendar-btn:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+[data-theme="light"] .dob-calendar-popover {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16);
+}
+
+[data-theme="light"] .dob-cal-select {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+[data-theme="light"] .dob-cal-nav-btn {
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+[data-theme="light"] .dob-cal-nav-btn:hover {
+  background: #f1f5f9;
+}
+
+[data-theme="light"] .dob-cal-weekdays span {
+  color: #64748b;
+}
+
+[data-theme="light"] .dob-cal-day {
+  color: #1e293b;
+}
+
+[data-theme="light"] .dob-cal-day:hover {
+  background: #f1f5f9;
+}
+
+[data-theme="light"] .dob-cal-day.other-month {
+  color: #94a3b8;
+}
+
+[data-theme="light"] .dob-cal-footer {
+  border-top-color: #e2e8f0;
+}
+
+[data-theme="light"] .dob-cal-action-btn {
+  color: #2563eb;
 }
 
  

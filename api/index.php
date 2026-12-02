@@ -164,6 +164,81 @@ function decrypt_credential(string $cipher): string {
     return ($plain !== false) ? $plain : '';
 }
 
+/**
+ * Sync a user's global role without wiping their course-level assignments.
+ */
+function sync_user_global_role(mysqli $mysqli, int $userId, string $role): void {
+    if ($userId <= 2 || !in_array($role, ['instituteadmin', 'courseadmin', 'student'], true)) {
+        return;
+    }
+
+    $delGlobal = $mysqli->prepare("
+        DELETE ra FROM mdl_role_assignments ra
+        JOIN mdl_context ctx ON ctx.id = ra.contextid
+        WHERE ra.userid = ? AND ctx.contextlevel <> 50
+    ");
+    if ($delGlobal) {
+        $delGlobal->bind_param('i', $userId);
+        $delGlobal->execute();
+        $delGlobal->close();
+    }
+
+    if ($role === 'instituteadmin' || $role === 'courseadmin') {
+        $rStmt = $mysqli->prepare("SELECT id FROM mdl_role WHERE shortname = ? LIMIT 1");
+        if ($rStmt) {
+            $rStmt->bind_param('s', $role);
+            $rStmt->execute();
+            $rRow = $rStmt->get_result()->fetch_assoc();
+            $rStmt->close();
+            if ($rRow) {
+                $rId = (int)$rRow['id'];
+                $insR = $mysqli->prepare("INSERT INTO mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, UNIX_TIMESTAMP(), 2)");
+                if ($insR) {
+                    $insR->bind_param('ii', $rId, $userId);
+                    $insR->execute();
+                    $insR->close();
+                }
+            }
+        }
+    }
+
+    if ($role === 'instituteadmin') {
+        $delCourseRoles = $mysqli->prepare("
+            DELETE ra FROM mdl_role_assignments ra
+            JOIN mdl_context ctx ON ctx.id = ra.contextid
+            WHERE ra.userid = ? AND ctx.contextlevel = 50
+        ");
+        if ($delCourseRoles) {
+            $delCourseRoles->bind_param('i', $userId);
+            $delCourseRoles->execute();
+            $delCourseRoles->close();
+        }
+        return;
+    }
+
+    $courseStmt = $mysqli->prepare("
+        SELECT DISTINCT ctx.instanceid AS course_id
+        FROM mdl_role_assignments ra
+        JOIN mdl_context ctx ON ctx.id = ra.contextid
+        WHERE ra.userid = ? AND ctx.contextlevel = 50 AND ctx.instanceid > 1
+    ");
+    $existingCourseIds = [];
+    if ($courseStmt) {
+        $courseStmt->bind_param('i', $userId);
+        $courseStmt->execute();
+        $res = $courseStmt->get_result();
+        while ($cRow = $res->fetch_assoc()) {
+            $existingCourseIds[] = (int)$cRow['course_id'];
+        }
+        $courseStmt->close();
+    }
+
+    $courseRole = ($role === 'courseadmin') ? 'courseadmin' : 'student';
+    foreach ($existingCourseIds as $cid) {
+        assign_user_course_enrolment($mysqli, $userId, $cid, $courseRole);
+    }
+}
+
 function ensure_otc_user_credentials_table(mysqli $mysqli): void {
     static $ensured = false;
     if ($ensured) return;
@@ -199,13 +274,22 @@ function normalize_dob_string(?string $raw): ?string {
     $s = trim($raw);
     if ($s === '' || $s === '-') return null;
 
-    // YYYY-MM-DD
-    if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $s, $m)) {
+    // YYYY-MM-DD (or leading YYYY-MM-DD HH:MM:SS)
+    if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/', $s, $m)) {
         $y = (int)$m[1]; $mo = (int)$m[2]; $d = (int)$m[3];
         if (checkdate($mo, $d, $y)) {
             return sprintf('%04d-%02d-%02d', $y, $mo, $d);
         }
         return '';
+    }
+
+    // Excel numeric serial date (e.g. 33615 -> 1992-01-12)
+    if (preg_match('/^\d{4,5}(?:\.\d+)?$/', $s)) {
+        $serial = (float)$s;
+        if ($serial >= 2000 && $serial <= 70000) {
+            $unix = (int)round(($serial - 25569) * 86400);
+            return gmdate('Y-m-d', $unix);
+        }
     }
 
     // DD/MM/YYYY or DD-MM-YYYY
@@ -233,6 +317,19 @@ function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
         $stmt->execute();
         $stmt->close();
     }
+}
+
+function generate_default_officer_password(string $name, ?string $dobNormalized): string {
+    $letters = preg_replace('/[^a-zA-Z]/', '', trim($name));
+    if ($letters === '') {
+        $letters = 'User';
+    }
+    $prefix = ucfirst(strtolower(substr($letters, 0, 4)));
+    $ddmm = '0101';
+    if ($dobNormalized !== null && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dobNormalized, $m)) {
+        $ddmm = $m[3] . $m[2];
+    }
+    return $prefix . '@' . $ddmm;
 }
 
 function normalize_phone_number(?string $raw): string {
@@ -441,6 +538,85 @@ function detect_media_type(string $ext): ?array {
     return null;
 }
 
+/**
+ * Resolve a safe download MIME type for arbitrary chapter attachments.
+ */
+function resolve_attachment_mime(string $filePath, string $ext): string {
+    $known = [
+        'ppt'  => 'application/vnd.ms-powerpoint',
+        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'pdf'  => 'application/pdf',
+        'doc'  => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'xls'  => 'application/vnd.ms-excel',
+        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'csv'  => 'text/csv',
+        'txt'  => 'text/plain',
+        'zip'  => 'application/zip',
+        'png'  => 'image/png',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'gif'  => 'image/gif',
+        'webp' => 'image/webp'
+    ];
+    if (isset($known[$ext])) {
+        return $known[$ext];
+    }
+    if (function_exists('finfo_open') && is_file($filePath)) {
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        if ($finfo) {
+            $detected = @finfo_file($finfo, $filePath);
+            @finfo_close($finfo);
+            $blockedMimes = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/javascript', 'text/javascript', 'application/x-httpd-php'];
+            if ($detected && !in_array(strtolower($detected), $blockedMimes, true)) {
+                return $detected;
+            }
+        }
+    }
+    return 'application/octet-stream';
+}
+
+/**
+ * Validate and store a chapter attachment of any file type into persistent storage.
+ */
+function save_chapter_attachment_file(array $file, int $courseId, string $storageDir, int $customSlides = 0): array {
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        return ['error' => 'File upload failed with error code ' . $file['error'], 'code' => 400];
+    }
+    if ($file['size'] > 50 * 1024 * 1024) {
+        return ['error' => 'File exceeds 50MB limit', 'code' => 400];
+    }
+
+    $origFilename = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($file['name']));
+    if ($origFilename === '') {
+        $origFilename = 'attachment';
+    }
+    $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
+    $safeExt = preg_replace('/[^a-z0-9]/', '', $ext);
+    $suffix = $safeExt !== '' ? '.' . $safeExt : '';
+    $storedFilename = sprintf('att_%d_%d_%s%s', $courseId, time(), bin2hex(random_bytes(8)), $suffix);
+    $destinationPath = $storageDir . '/' . $storedFilename;
+
+    if (!move_uploaded_file($file['tmp_name'], $destinationPath)) {
+        return ['error' => 'Failed to save uploaded file to persistent storage', 'code' => 500];
+    }
+    @chmod($destinationPath, 0640);
+
+    $canonicalMime = resolve_attachment_mime($destinationPath, $ext);
+    $slideCount = $customSlides > 0
+        ? $customSlides
+        : (in_array($ext, ['ppt', 'pptx'], true) ? extract_presentation_slide_count($destinationPath, $ext) : 1);
+
+    return [
+        'origFilename' => $origFilename,
+        'storedFilename' => $storedFilename,
+        'destinationPath' => $destinationPath,
+        'fileSize' => (int)$file['size'],
+        'canonicalMime' => $canonicalMime,
+        'slideCount' => $slideCount
+    ];
+}
+
 function parse_spreadsheet_rows(string $filePath, string $ext): array {
     $rows = [];
     $ext = strtolower($ext);
@@ -510,6 +686,34 @@ function parse_spreadsheet_rows(string $filePath, string $ext): array {
                 }
             }
 
+            $dateStyleIds = [];
+            $stylesXml = $zip->getFromName('xl/styles.xml');
+            if ($stylesXml) {
+                $sXml = @simplexml_load_string($stylesXml);
+                if ($sXml) {
+                    $customDateFmts = [];
+                    if (isset($sXml->numFmts->numFmt)) {
+                        foreach ($sXml->numFmts->numFmt as $nf) {
+                            $fId = (int)$nf['numFmtId'];
+                            $fCode = strtolower((string)$nf['formatCode']);
+                            if (preg_match('/[ymd]/', preg_replace('/"[^"]*"/', '', $fCode))) {
+                                $customDateFmts[$fId] = true;
+                            }
+                        }
+                    }
+                    if (isset($sXml->cellXfs->xf)) {
+                        $xfIdx = 0;
+                        foreach ($sXml->cellXfs->xf as $xf) {
+                            $nId = (int)($xf['numFmtId'] ?? 0);
+                            if (($nId >= 14 && $nId <= 22) || isset($customDateFmts[$nId])) {
+                                $dateStyleIds[$xfIdx] = true;
+                            }
+                            $xfIdx++;
+                        }
+                    }
+                }
+            }
+
             $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
             if (!$sheetXml) {
                 for ($i = 0; $i < $zip->numFiles; $i++) {
@@ -537,16 +741,22 @@ function parse_spreadsheet_rows(string $filePath, string $ext): array {
                             $colIdx -= 1;
 
                             $type = (string)($c['t'] ?? '');
+                            $styleId = isset($c['s']) ? (int)$c['s'] : -1;
                             $val = (string)($c->v ?? '');
                             if ($type === 's') {
                                 $sIdx = (int)$val;
                                 $val = $sharedStrings[$sIdx] ?? '';
                             } elseif ($type === 'inlineStr' && isset($c->is->t)) {
                                 $val = (string)$c->is->t;
+                            } elseif ($styleId >= 0 && isset($dateStyleIds[$styleId]) && is_numeric($val)) {
+                                $serial = (float)$val;
+                                if ($serial >= 1 && $serial <= 100000) {
+                                    $val = gmdate('Y-m-d', (int)round(($serial - 25569) * 86400));
+                                }
                             }
                             $rowCells[$colIdx] = trim((string)$val);
                         }
-                        if (!empty($rowCells)) {
+                        if (!empty(array_filter($rowCells, fn($v) => $v !== ''))) {
                             $maxIdx = max(array_keys($rowCells));
                             $filled = [];
                             for ($idx = 0; $idx <= $maxIdx; $idx++) {
@@ -622,11 +832,12 @@ function map_spreadsheet_columns(array $headerRow): array {
             'password' => 1,
             'firstname' => 2,
             'lastname' => 3,
-            'email' => 4,
-            'mobile' => 5,
-            'suspended' => 6,
-            'role' => 7,
-            'courses' => 8,
+            'dob' => 4,
+            'email' => 5,
+            'mobile' => 6,
+            'suspended' => 7,
+            'role' => 8,
+            'courses' => 9,
         ];
     }
 
@@ -1867,9 +2078,22 @@ try {
         // =====================================================================
         case 'categories':
             require_auth();
-            $result = $mysqli->query("SELECT id, name, idnumber, parent FROM mdl_course_categories ORDER BY id ASC");
+            $result = $mysqli->query("
+                SELECT c.id, c.name, c.idnumber, c.parent, COALESCE(cnt.cnt, 0) AS course_count
+                FROM mdl_course_categories c
+                LEFT JOIN (
+                    SELECT category, COUNT(*) AS cnt
+                    FROM mdl_course
+                    WHERE id > 1
+                    GROUP BY category
+                ) cnt ON cnt.category = c.id
+                ORDER BY c.id ASC
+            ");
             $categories = [];
-            while ($row = $result->fetch_assoc()) $categories[] = $row;
+            while ($row = $result->fetch_assoc()) {
+                $row['course_count'] = (int)$row['course_count'];
+                $categories[] = $row;
+            }
             echo json_encode(['status' => 'success', 'data' => $categories]);
             break;
 
@@ -1895,22 +2119,47 @@ try {
                 break;
             }
 
-            if (empty($code)) {
-                // Auto-generate clean code from name (e.g. OTC-DENT)
-                $code = 'OTC-' . strtoupper(preg_replace('/[^A-Za-z0-9]/', '', substr($name, 0, 8)));
-            }
-
-            // Check duplicate name or code
-            $dupCheck = $mysqli->prepare("SELECT id FROM mdl_course_categories WHERE name = ? OR (idnumber != '' AND idnumber = ?) LIMIT 1");
-            $dupCheck->bind_param('ss', $name, $code);
-            $dupCheck->execute();
-            if ($dupCheck->get_result()->fetch_assoc()) {
-                $dupCheck->close();
+            // Check duplicate name
+            $dupName = $mysqli->prepare("SELECT id FROM mdl_course_categories WHERE name = ? LIMIT 1");
+            $dupName->bind_param('s', $name);
+            $dupName->execute();
+            if ($dupName->get_result()->fetch_assoc()) {
+                $dupName->close();
                 http_response_code(409);
-                echo json_encode(['status' => 'error', 'message' => "Category with this name or code '{$code}' already exists"]);
+                echo json_encode(['status' => 'error', 'message' => "Category '{$name}' already exists"]);
                 break;
             }
-            $dupCheck->close();
+            $dupName->close();
+
+            if (empty($code)) {
+                // Auto-generate unique code from name (e.g. OTC-DENT)
+                $slug = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', substr($name, 0, 8)));
+                if ($slug === '') $slug = 'CAT';
+                $baseCode = 'OTC-' . $slug;
+                $code = $baseCode;
+                $suffixNum = 2;
+                while (true) {
+                    $cChk = $mysqli->prepare("SELECT id FROM mdl_course_categories WHERE idnumber = ? LIMIT 1");
+                    $cChk->bind_param('s', $code);
+                    $cChk->execute();
+                    $exists = (bool)$cChk->get_result()->fetch_assoc();
+                    $cChk->close();
+                    if (!$exists) break;
+                    $code = $baseCode . $suffixNum;
+                    $suffixNum++;
+                }
+            } else {
+                $dupCode = $mysqli->prepare("SELECT id FROM mdl_course_categories WHERE idnumber = ? LIMIT 1");
+                $dupCode->bind_param('s', $code);
+                $dupCode->execute();
+                if ($dupCode->get_result()->fetch_assoc()) {
+                    $dupCode->close();
+                    http_response_code(409);
+                    echo json_encode(['status' => 'error', 'message' => "Category with code '{$code}' already exists"]);
+                    break;
+                }
+                $dupCode->close();
+            }
 
             // Check parent category exists
             $parentDepth = 1;
@@ -1961,6 +2210,66 @@ try {
                     'idnumber' => $code,
                     'parent' => $parent
                 ]
+            ]);
+            break;
+
+        // =====================================================================
+        // CATEGORIES: Delete (Institute Admin & Course Admin)
+        // =====================================================================
+        case 'categories-delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+
+            $catId = (int)($body['category_id'] ?? $body['id'] ?? ($_GET['id'] ?? 0));
+            if ($catId <= 2) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'System root categories cannot be deleted']);
+                break;
+            }
+
+            $catChk = $mysqli->prepare("SELECT id, name FROM mdl_course_categories WHERE id = ? LIMIT 1");
+            $catChk->bind_param('i', $catId);
+            $catChk->execute();
+            $catRow = $catChk->get_result()->fetch_assoc();
+            $catChk->close();
+            if (!$catRow) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Category not found']);
+                break;
+            }
+
+            $cntChk = $mysqli->prepare("SELECT COUNT(*) AS cnt FROM mdl_course WHERE category = ? AND id > 1");
+            $cntChk->bind_param('i', $catId);
+            $cntChk->execute();
+            $crsCount = (int)($cntChk->get_result()->fetch_assoc()['cnt'] ?? 0);
+            $cntChk->close();
+            if ($crsCount > 0) {
+                http_response_code(409);
+                echo json_encode(['status' => 'error', 'message' => "Cannot delete '{$catRow['name']}' because {$crsCount} course(s) are assigned to it"]);
+                break;
+            }
+
+            $delCtx = $mysqli->prepare("DELETE FROM mdl_context WHERE contextlevel = 40 AND instanceid = ?");
+            if ($delCtx) {
+                $delCtx->bind_param('i', $catId);
+                $delCtx->execute();
+                $delCtx->close();
+            }
+
+            $delCat = $mysqli->prepare("DELETE FROM mdl_course_categories WHERE id = ?");
+            $delCat->bind_param('i', $catId);
+            $delCat->execute();
+            $delCat->close();
+
+            log_audit_event($mysqli, 'CATEGORY_DELETE', 'category', (string)$catId, ['name' => $catRow['name']], 'SUCCESS', $currentUser);
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => "Category '{$catRow['name']}' deleted successfully"
             ]);
             break;
 
@@ -2050,10 +2359,20 @@ try {
             ");
             $stmtCourses = $mysqli->prepare("
                 SELECT DISTINCT c.id, c.fullname, c.shortname
-                FROM mdl_user_enrolments ue
-                JOIN mdl_enrol e ON e.id = ue.enrolid
-                JOIN mdl_course c ON c.id = e.courseid
-                WHERE ue.userid = ? AND c.id > 1 AND ue.status = 0
+                FROM mdl_course c
+                WHERE c.id > 1 AND (
+                    EXISTS (
+                        SELECT 1 FROM mdl_user_enrolments ue
+                        JOIN mdl_enrol e ON e.id = ue.enrolid
+                        WHERE ue.userid = ? AND e.courseid = c.id AND ue.status = 0
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM mdl_role_assignments ra
+                        JOIN mdl_context ctx ON ctx.id = ra.contextid
+                        WHERE ra.userid = ? AND ctx.contextlevel = 50 AND ctx.instanceid = c.id
+                    )
+                )
+                ORDER BY c.id ASC
             ");
 
             $users = [];
@@ -2081,7 +2400,7 @@ try {
                 }
 
                 // Get enrolled/assigned courses
-                $stmtCourses->bind_param('i', $userId);
+                $stmtCourses->bind_param('ii', $userId, $userId);
                 $stmtCourses->execute();
                 $cRes = $stmtCourses->get_result();
                 $userCourses = [];
@@ -2127,6 +2446,7 @@ try {
                 $row['phone1'] = $row['mobile'];
                 $row['courses'] = $userCourses;
                 $row['course_ids'] = $courseIds;
+                $row['assigned_courses'] = $courseIds;
                 $users[] = $row;
             }
             $stmtData->close();
@@ -2182,6 +2502,9 @@ try {
             }
             $mobile = trim($body['mobile'] ?? $body['phone'] ?? '');
             $password = $body['password'] ?? '';
+            if ($password === '' && $firstname !== '' && $dobNormalized !== null) {
+                $password = generate_default_officer_password($firstname, $dobNormalized);
+            }
             $suspended = isset($body['suspended']) ? (int)$body['suspended'] : 0;
             $role = normalize_user_role($body['role'] ?? 'student');
             $courseIds = is_array($body['course_ids'] ?? null) ? $body['course_ids'] : [];
@@ -2375,11 +2698,11 @@ try {
             if ($format === 'csv') {
                 header('Content-Type: text/csv; charset=utf-8');
                 header('Content-Disposition: attachment; filename="ekalavya_officers_template.csv"');
-                echo "username,password,firstname,lastname,email,mobile,status,role,courses\n";
-                echo "AMC010,Officer@2026!,Vikram,Singh,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n";
-                echo "AMC011,Officer@2026!,Pooja,Nair,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n";
-                echo "AMC012,Officer@2026!,Rajesh,Sharma,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC; MOJCC\n";
-                echo "AMC013,Officer@2026!,Sunita,Verma,sunita.verma@amc.gov.in,+91 94150 12004,No,student,None\n";
+                echo "username,password,firstname,lastname,dob,email,mobile,status,role,courses\n";
+                echo "AMC010,Vikr@1503,Vikram,Singh,1990-03-15,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n";
+                echo "AMC011,Pooj@2207,Pooja,Nair,1992-07-22,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n";
+                echo "AMC012,Raje@0811,Rajesh,Sharma,1988-11-08,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC; MOJCC\n";
+                echo "AMC013,Suni@1201,Sunita,Verma,1991-01-12,sunita.verma@amc.gov.in,+91 94150 12004,No,instituteadmin,\n";
                 exit;
             } else {
                 $templatePath = __DIR__ . '/../frontend/ekalavya_users_template.xlsx';
@@ -2648,13 +2971,16 @@ try {
             $totalPreviewErrors = 0;
             $errorSummaryList = [];
 
-            for ($i = $startIdx; $i < min($startIdx + 10, count($rows)); $i++) {
+            for ($i = $startIdx; $i < count($rows) && count($sampleRows) < 10; $i++) {
                 $sampleRow = array_values($rows[$i]);
+                $uIdx = $colMap['username'] ?? -1;
+                $uName = ($uIdx >= 0 && isset($sampleRow[$uIdx])) ? trim((string)$sampleRow[$uIdx]) : '';
+                if ($uName === '') {
+                    continue;
+                }
                 $sampleRows[] = $sampleRow;
 
                 $rErrors = [];
-                $uIdx = $colMap['username'] ?? -1;
-                $uName = ($uIdx >= 0 && isset($sampleRow[$uIdx])) ? trim((string)$sampleRow[$uIdx]) : '';
 
                 // Validate username (duplicate in file or already in database)
                 if ($uName !== '') {
@@ -2718,15 +3044,43 @@ try {
                     }
                 }
 
+                // Validate DOB (optional unless generating default password)
+                $dIdx = $colMap['dob'] ?? -1;
+                $dobVal = ($dIdx >= 0 && isset($sampleRow[$dIdx])) ? trim((string)$sampleRow[$dIdx]) : '';
+                $dobNormPreview = null;
+                if ($dobVal !== '') {
+                    $dobNormPreview = normalize_dob_string($dobVal);
+                    if ($dobNormPreview === '') {
+                        $rErrors['dob'] = "Invalid DOB '{$dobVal}' (use YYYY-MM-DD or DD/MM/YYYY).";
+                    } elseif ($dIdx >= 0) {
+                        $sampleRow[$dIdx] = $dobNormPreview;
+                        $sampleRows[count($sampleRows) - 1][$dIdx] = $dobNormPreview;
+                    }
+                }
+
+                // Auto-fill password in preview if blank and First Name + DOB provided
+                $pIdx = $colMap['password'] ?? -1;
+                if ($pIdx >= 0 && trim((string)($sampleRow[$pIdx] ?? '')) === '' && $fVal !== '' && $dobNormPreview !== null && $dobNormPreview !== '') {
+                    $genPwd = generate_default_officer_password($fVal, $dobNormPreview);
+                    $sampleRow[$pIdx] = $genPwd;
+                    $sampleRows[count($sampleRows) - 1][$pIdx] = $genPwd;
+                }
+
                 // Validate courses
                 $cIdx = $colMap['courses'] ?? -1;
                 $sIdx = $colMap['suspended'] ?? -1;
+                $rIdx = $colMap['role'] ?? -1;
                 $statusRaw = ($sIdx >= 0 && isset($sampleRow[$sIdx])) ? strtolower(trim((string)$sampleRow[$sIdx])) : '';
                 $isSuspended = in_array($statusRaw, ['no', 'n', 'false', 'suspended', 'inactive', 'deactive', 'permanently suspended', '1'], true);
+                $roleRawPreview = ($rIdx >= 0 && isset($sampleRow[$rIdx])) ? trim((string)$sampleRow[$rIdx]) : '';
+                $roleNormPreview = normalize_user_role($roleRawPreview);
+                $isInstAdminPreview = ($roleNormPreview === 'instituteadmin');
 
                 if ($cIdx >= 0 && isset($sampleRow[$cIdx])) {
                     $coursesRaw = trim((string)$sampleRow[$cIdx]);
-                    if ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
+                    if ($isInstAdminPreview) {
+                        // Course field should be blank / ignored for Institute Admin
+                    } elseif ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
                         $cIds = resolve_course_tokens_to_ids($coursesRaw, $allCourses);
                         if (empty($cIds) && !$isSuspended) {
                             $rErrors['courses'] = "No valid courses found matching '{$coursesRaw}'.";
@@ -3216,18 +3570,20 @@ try {
                     continue;
                 }
 
-                // 8. Validate Courses (REQUIRED for Active, Optional for Deactive)
+                // 8. Validate Courses (Blank for Institute Admin, Optional for Deactive, Required for Active Students/Course Admins)
                 $coursesRaw = trim($getVal('courses'));
                 $isSuspended = ($suspended === 1);
                 $courseIds = [];
 
-                if ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
+                if ($role === 'instituteadmin') {
+                    $courseIds = [];
+                } elseif ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
                     $courseIds = resolve_course_tokens_to_ids($coursesRaw, $allCourses);
                     if (empty($courseIds) && !$isSuspended) {
                         $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "No valid courses found matching '$coursesRaw'"];
                         continue;
                     }
-                } elseif (!$isSuspended && $role !== 'instituteadmin') {
+                } elseif (!$isSuspended) {
                     $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'At least one assigned course code is required (e.g. MOBC) for active accounts'];
                     continue;
                 }
@@ -3320,9 +3676,12 @@ try {
                     continue;
                 }
 
-                // New User: Validate Password
+                // New User: Auto-generate password if blank and First Name + DOB exist, otherwise validate
+                if ($password === '' && $firstname !== '' && $dobBulk !== null) {
+                    $password = generate_default_officer_password($firstname, $dobBulk);
+                }
                 if ($password === '') {
-                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password is required for new user account'];
+                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password is required for new user account (or provide First Name + DOB for auto-generation)'];
                     continue;
                 }
                 $pwdErr = null;
@@ -3628,22 +3987,7 @@ try {
 
             // Update role assignment if role specified
             if (!empty($role) && in_array($role, ['instituteadmin', 'courseadmin', 'student'])) {
-                // Delete existing system/category level role assignments for this user
-                $delRole = $mysqli->prepare("DELETE FROM mdl_role_assignments WHERE userid = ?");
-                $delRole->bind_param('i', $userId);
-                $delRole->execute();
-                $delRole->close();
-
-                if ($role === 'instituteadmin') {
-                    $rStmt = $mysqli->query("SELECT id FROM mdl_role WHERE shortname = 'instituteadmin' LIMIT 1");
-                    if ($rRow = $rStmt->fetch_assoc()) {
-                        $rId = (int)$rRow['id'];
-                        $insRole = $mysqli->prepare("INSERT INTO mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, UNIX_TIMESTAMP(), 2)");
-                        $insRole->bind_param('ii', $rId, $userId);
-                        $insRole->execute();
-                        $insRole->close();
-                    }
-                }
+                sync_user_global_role($mysqli, $userId, $role);
             }
 
             // Update course assignments if courseIds array provided
@@ -3822,31 +4166,7 @@ try {
                 break;
             }
 
-            // Remove existing system/category role assignments
-            $delRole = $mysqli->prepare("DELETE FROM mdl_role_assignments WHERE userid = ?");
-            $delRole->bind_param('i', $userId);
-            $delRole->execute();
-            $delRole->close();
-
-            if ($role === 'instituteadmin') {
-                $rStmt = $mysqli->query("SELECT id FROM mdl_role WHERE shortname = 'instituteadmin' LIMIT 1");
-                if ($rRow = $rStmt->fetch_assoc()) {
-                    $rId = (int)$rRow['id'];
-                    $insR = $mysqli->prepare("INSERT INTO mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, UNIX_TIMESTAMP(), 2)");
-                    $insR->bind_param('ii', $rId, $userId);
-                    $insR->execute();
-                    $insR->close();
-                }
-            } elseif ($role === 'courseadmin') {
-                $rStmt = $mysqli->query("SELECT id FROM mdl_role WHERE shortname = 'courseadmin' LIMIT 1");
-                if ($rRow = $rStmt->fetch_assoc()) {
-                    $rId = (int)$rRow['id'];
-                    $insR = $mysqli->prepare("INSERT INTO mdl_role_assignments (roleid, contextid, userid, timemodified, modifierid) VALUES (?, 1, ?, UNIX_TIMESTAMP(), 2)");
-                    $insR->bind_param('ii', $rId, $userId);
-                    $insR->execute();
-                    $insR->close();
-                }
-            }
+            sync_user_global_role($mysqli, $userId, $role);
 
             log_audit_event($mysqli, 'USER_ROLE_CHANGE', 'user', (string)$userId, [
                 'target_username' => $targetUserRow['username'],
@@ -3910,8 +4230,25 @@ try {
                 break;
             }
 
+            $assignRole = 'student';
+            $rCheck = $mysqli->prepare("
+                SELECT r.shortname FROM mdl_role_assignments ra
+                JOIN mdl_role r ON r.id = ra.roleid
+                JOIN mdl_context ctx ON ctx.id = ra.contextid
+                WHERE ra.userid = ? AND ctx.contextlevel <> 50 AND r.shortname = 'courseadmin'
+                LIMIT 1
+            ");
+            if ($rCheck) {
+                $rCheck->bind_param('i', $userId);
+                $rCheck->execute();
+                if ($rCheck->get_result()->fetch_assoc()) {
+                    $assignRole = 'courseadmin';
+                }
+                $rCheck->close();
+            }
+
             foreach ($courseIds as $cId) {
-                assign_user_course_enrolment($mysqli, $userId, (int)$cId, 'student');
+                assign_user_course_enrolment($mysqli, $userId, (int)$cId, $assignRole);
             }
 
             log_audit_event($mysqli, 'USER_COURSE_ASSIGN', 'user', (string)$userId, [
@@ -3960,6 +4297,14 @@ try {
             $delEnrolStmt->close();
             $enrolStmt->close();
 
+            $ctxId = get_or_create_course_context($mysqli, $courseId);
+            $delRa = $mysqli->prepare("DELETE ra FROM mdl_role_assignments ra JOIN mdl_role r ON r.id = ra.roleid WHERE ra.contextid = ? AND ra.userid = ? AND r.shortname IN ('student', 'courseadmin')");
+            if ($delRa) {
+                $delRa->bind_param('ii', $ctxId, $userId);
+                $delRa->execute();
+                $delRa->close();
+            }
+
             log_audit_event($mysqli, 'USER_COURSE_REMOVE', 'user', (string)$userId, [
                 'course_id' => $courseId
             ], 'SUCCESS', $currentUser);
@@ -3979,7 +4324,12 @@ try {
                     FROM mdl_user u 
                     JOIN mdl_role_assignments ra ON ra.userid = u.id 
                     JOIN mdl_role r ON r.id = ra.roleid 
-                    WHERE r.shortname IN ('courseadmin', 'instituteadmin') AND u.deleted = 0
+                    WHERE r.shortname = 'courseadmin' AND u.deleted = 0
+                      AND NOT EXISTS (
+                          SELECT 1 FROM mdl_role_assignments ra_inst
+                          JOIN mdl_role r_inst ON r_inst.id = ra_inst.roleid
+                          WHERE ra_inst.userid = u.id AND r_inst.shortname = 'instituteadmin'
+                      )
                     ORDER BY u.firstname ASC";
             $res = $mysqli->query($sql);
             $admins = [];
@@ -4652,7 +5002,7 @@ try {
 
             if (!$hasPptFile && !$hasMediaFile) {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Please select a presentation file (.ppt/.pptx) or lecture video/audio file to upload']);
+                echo json_encode(['status' => 'error', 'message' => 'Please select a file or lecture video/audio file to upload']);
                 break;
             }
 
@@ -4668,67 +5018,21 @@ try {
             $canonicalMime = '';
             $slideCount = 1;
 
-            // Handle PPT presentation file
+            // Handle attached file (all file types supported)
             if ($hasPptFile) {
-                $file = $_FILES['file'];
-                if ($file['error'] !== UPLOAD_ERR_OK) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Presentation file upload failed with error code ' . $file['error']]);
-                    break;
-                }
-
-                if ($file['size'] > 50 * 1024 * 1024) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Presentation file exceeds 50MB limit']);
-                    break;
-                }
-
-                $origFilename = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($file['name']));
-                $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
-
-                if (!in_array($ext, ['ppt', 'pptx'])) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Invalid presentation extension. Only .ppt and .pptx are supported.']);
-                    break;
-                }
-
-                $tmpPath = $file['tmp_name'];
-                $handle = @fopen($tmpPath, 'rb');
-                $headerBytes = $handle ? fread($handle, 8) : '';
-                if ($handle) fclose($handle);
-
-                $isValidFormat = false;
-                if ($ext === 'ppt') {
-                    if (substr($headerBytes, 0, 8) === "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1") {
-                        $isValidFormat = true;
-                        $canonicalMime = 'application/vnd.ms-powerpoint';
-                    }
-                } elseif ($ext === 'pptx') {
-                    if (substr($headerBytes, 0, 2) === "PK") {
-                        $isValidFormat = true;
-                        $canonicalMime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-                    }
-                }
-
-                if (!$isValidFormat) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'File content does not match a valid PowerPoint presentation (.ppt / .pptx)']);
-                    break;
-                }
-
-                $storedFilename = sprintf("ppt_%d_%d_%s.%s", $courseId, time(), bin2hex(random_bytes(8)), $ext);
-                $destinationPath = $storageDir . '/' . $storedFilename;
-
-                if (!move_uploaded_file($tmpPath, $destinationPath)) {
-                    http_response_code(500);
-                    echo json_encode(['status' => 'error', 'message' => 'Failed to save presentation file to persistent storage']);
-                    break;
-                }
-                chmod($destinationPath, 0640);
-                $fileSize = (int)$file['size'];
-
                 $customSlides = isset($_POST['slide_count']) ? (int)$_POST['slide_count'] : 0;
-                $slideCount = $customSlides > 0 ? $customSlides : extract_presentation_slide_count($destinationPath, $ext);
+                $saved = save_chapter_attachment_file($_FILES['file'], $courseId, $storageDir, $customSlides);
+                if (isset($saved['error'])) {
+                    http_response_code($saved['code']);
+                    echo json_encode(['status' => 'error', 'message' => $saved['error']]);
+                    break;
+                }
+                $origFilename = $saved['origFilename'];
+                $storedFilename = $saved['storedFilename'];
+                $destinationPath = $saved['destinationPath'];
+                $fileSize = $saved['fileSize'];
+                $canonicalMime = $saved['canonicalMime'];
+                $slideCount = $saved['slideCount'];
             }
 
             // Handle Video or Audio media file
@@ -5000,43 +5304,26 @@ try {
             $destinationPath = $ppt['storage_path'] ?? ($storageDir . '/' . $storedFilename);
 
             if ($hasNewPptFile) {
-                $file = $_FILES['file'];
-                if ($file['size'] > 50 * 1024 * 1024) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Presentation file exceeds 50MB limit']);
-                    break;
-                }
-                $newOrigFilename = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($file['name']));
-                $ext = strtolower(pathinfo($newOrigFilename, PATHINFO_EXTENSION));
-                if (!in_array($ext, ['ppt', 'pptx'])) {
-                    http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Invalid presentation extension. Only .ppt and .pptx are supported.']);
+                $customSlides = isset($_POST['slide_count']) ? (int)$_POST['slide_count'] : 0;
+                $saved = save_chapter_attachment_file($_FILES['file'], $courseId, $storageDir, $customSlides);
+                if (isset($saved['error'])) {
+                    http_response_code($saved['code']);
+                    echo json_encode(['status' => 'error', 'message' => $saved['error']]);
                     break;
                 }
 
-                $newStoredFilename = 'course_' . $courseId . '_' . bin2hex(random_bytes(16)) . '.' . $ext;
-                $newDestPath = $storageDir . '/' . $newStoredFilename;
-
-                if (!move_uploaded_file($file['tmp_name'], $newDestPath)) {
-                    http_response_code(500);
-                    echo json_encode(['status' => 'error', 'message' => 'Failed to save uploaded presentation file']);
-                    break;
-                }
-                @chmod($newDestPath, 0660);
-
-                // Unlink old PPT file
+                // Unlink old attachment file
                 if (!empty($storedFilename) && file_exists($storageDir . '/' . $storedFilename)) {
                     @unlink($storageDir . '/' . $storedFilename);
                 }
 
-                $origFilename = $newOrigFilename;
-                $storedFilename = $newStoredFilename;
-                $destinationPath = $newDestPath;
-                $fileSize = (int)$file['size'];
-                $canonicalMime = ($ext === 'pptx') ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/vnd.ms-powerpoint';
+                $origFilename = $saved['origFilename'];
+                $storedFilename = $saved['storedFilename'];
+                $destinationPath = $saved['destinationPath'];
+                $fileSize = $saved['fileSize'];
+                $canonicalMime = $saved['canonicalMime'];
                 if (!isset($_POST['slide_count']) || trim((string)$_POST['slide_count']) === '') {
-                    $detectedSlides = extract_presentation_slide_count($newDestPath, $ext);
-                    if ($detectedSlides > 0) $slideCount = $detectedSlides;
+                    $slideCount = $saved['slideCount'];
                 }
             }
 
