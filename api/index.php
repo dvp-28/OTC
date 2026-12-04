@@ -96,11 +96,18 @@ function assign_user_course_enrolment(mysqli $mysqli, int $userId, int $courseId
     $enrolId = get_or_create_manual_enrol($mysqli, $courseId);
 
     // Check if user enrolment exists
-    $check = $mysqli->prepare("SELECT id FROM mdl_user_enrolments WHERE enrolid = ? AND userid = ? LIMIT 1");
+    $check = $mysqli->prepare("SELECT id, status FROM mdl_user_enrolments WHERE enrolid = ? AND userid = ? LIMIT 1");
     $check->bind_param('ii', $enrolId, $userId);
     $check->execute();
     $res = $check->get_result();
-    if (!$res->fetch_assoc()) {
+    if ($existingEnrol = $res->fetch_assoc()) {
+        if ((int)$existingEnrol['status'] !== 0) {
+            $upd = $mysqli->prepare("UPDATE mdl_user_enrolments SET status = 0, timemodified = UNIX_TIMESTAMP(), modifierid = 2 WHERE id = ?");
+            $upd->bind_param('i', $existingEnrol['id']);
+            $upd->execute();
+            $upd->close();
+        }
+    } else {
         $ins = $mysqli->prepare("INSERT INTO mdl_user_enrolments (status, enrolid, userid, timestart, timeend, timecreated, timemodified, modifierid) VALUES (0, ?, ?, UNIX_TIMESTAMP(), 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP(), 2)");
         $ins->bind_param('ii', $enrolId, $userId);
         $ins->execute();
@@ -263,9 +270,58 @@ function ensure_otc_user_profiles_table(mysqli $mysqli): void {
         CREATE TABLE IF NOT EXISTS mdl_otc_user_profiles (
             userid BIGINT NOT NULL PRIMARY KEY,
             dob VARCHAR(20) DEFAULT NULL,
+            doj VARCHAR(20) DEFAULT NULL,
+            academic_year VARCHAR(100) DEFAULT NULL,
             timemodified BIGINT NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     ");
+    $colDoj = $mysqli->query("SHOW COLUMNS FROM mdl_otc_user_profiles LIKE 'doj'");
+    if ($colDoj && $colDoj->num_rows === 0) {
+        $mysqli->query("ALTER TABLE mdl_otc_user_profiles ADD COLUMN doj VARCHAR(20) DEFAULT NULL AFTER dob");
+    }
+    $colAy = $mysqli->query("SHOW COLUMNS FROM mdl_otc_user_profiles LIKE 'academic_year'");
+    if ($colAy && $colAy->num_rows === 0) {
+        $mysqli->query("ALTER TABLE mdl_otc_user_profiles ADD COLUMN academic_year VARCHAR(100) DEFAULT NULL AFTER doj");
+    }
+    $ensured = true;
+}
+
+function ensure_otc_academic_years_table(mysqli $mysqli): void {
+    static $ensured = false;
+    if ($ensured) return;
+    $existsRes = $mysqli->query("SHOW TABLES LIKE 'mdl_otc_academic_years'");
+    $alreadyExists = ($existsRes && $existsRes->num_rows > 0);
+    $mysqli->query("
+        CREATE TABLE IF NOT EXISTS mdl_otc_academic_years (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(100) NOT NULL,
+            timecreated BIGINT NOT NULL,
+            timemodified BIGINT NOT NULL,
+            UNIQUE KEY uk_academic_year_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ");
+    if (!$alreadyExists) {
+        $defaults = ['2025-2026', '2026-2027'];
+        $ins = $mysqli->prepare("INSERT IGNORE INTO mdl_otc_academic_years (name, timecreated, timemodified) VALUES (?, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())");
+        if ($ins) {
+            foreach ($defaults as $yr) {
+                $ins->bind_param('s', $yr);
+                $ins->execute();
+            }
+            $ins->close();
+        }
+    }
+    $ensured = true;
+}
+
+function ensure_course_ppts_timemodified(mysqli $mysqli): void {
+    static $ensured = false;
+    if ($ensured) return;
+    $colRes = $mysqli->query("SHOW COLUMNS FROM mdl_course_ppts LIKE 'timemodified'");
+    if ($colRes && $colRes->num_rows === 0) {
+        $mysqli->query("ALTER TABLE mdl_course_ppts ADD COLUMN timemodified BIGINT NOT NULL DEFAULT 0 AFTER timecreated");
+        $mysqli->query("UPDATE mdl_course_ppts SET timemodified = timecreated WHERE timemodified = 0");
+    }
     $ensured = true;
 }
 
@@ -308,15 +364,46 @@ function normalize_dob_string(?string $raw): ?string {
     return '';
 }
 
-function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
-    if ($userId < 2) return;
+function save_user_profile(mysqli $mysqli, int $userId, array $fields): void {
+    if ($userId < 2 || empty($fields)) return;
     ensure_otc_user_profiles_table($mysqli);
-    $stmt = $mysqli->prepare("INSERT INTO mdl_otc_user_profiles (userid, dob, timemodified) VALUES (?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE dob = VALUES(dob), timemodified = VALUES(timemodified)");
+
+    $existing = ['dob' => null, 'doj' => null, 'academic_year' => null];
+    $sel = $mysqli->prepare("SELECT dob, doj, academic_year FROM mdl_otc_user_profiles WHERE userid = ? LIMIT 1");
+    if ($sel) {
+        $sel->bind_param('i', $userId);
+        $sel->execute();
+        $row = $sel->get_result()->fetch_assoc();
+        if ($row) {
+            $existing['dob'] = $row['dob'];
+            $existing['doj'] = $row['doj'];
+            $existing['academic_year'] = $row['academic_year'];
+        }
+        $sel->close();
+    }
+
+    $dob = array_key_exists('dob', $fields) ? $fields['dob'] : $existing['dob'];
+    $doj = array_key_exists('doj', $fields) ? $fields['doj'] : $existing['doj'];
+    $ay = array_key_exists('academic_year', $fields) ? $fields['academic_year'] : $existing['academic_year'];
+
+    $stmt = $mysqli->prepare("
+        INSERT INTO mdl_otc_user_profiles (userid, dob, doj, academic_year, timemodified)
+        VALUES (?, ?, ?, ?, UNIX_TIMESTAMP())
+        ON DUPLICATE KEY UPDATE
+            dob = VALUES(dob),
+            doj = VALUES(doj),
+            academic_year = VALUES(academic_year),
+            timemodified = VALUES(timemodified)
+    ");
     if ($stmt) {
-        $stmt->bind_param('is', $userId, $dob);
+        $stmt->bind_param('isss', $userId, $dob, $doj, $ay);
         $stmt->execute();
         $stmt->close();
     }
+}
+
+function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
+    save_user_profile($mysqli, $userId, ['dob' => $dob]);
 }
 
 function generate_default_officer_password(string $name, ?string $dobNormalized): string {
@@ -338,13 +425,13 @@ function normalize_phone_number(?string $raw): string {
     if ($raw === '' || $raw === '-') return '-';
     $digits = preg_replace('/\D/', '', $raw);
     if (strlen($digits) === 10) {
-        return '+91 ' . substr($digits, 0, 5) . ' ' . substr($digits, 5);
+        return $digits;
     }
     if (strlen($digits) === 12 && substr($digits, 0, 2) === '91') {
-        return '+91 ' . substr($digits, 2, 5) . ' ' . substr($digits, 7);
+        return substr($digits, 2, 10);
     }
     if (strlen($digits) === 11 && $digits[0] === '0') {
-        return '+91 ' . substr($digits, 1, 5) . ' ' . substr($digits, 6);
+        return substr($digits, 1, 10);
     }
     return $raw;
 }
@@ -774,6 +861,198 @@ function parse_spreadsheet_rows(string $filePath, string $ext): array {
     return $rows;
 }
 
+function xlsx_col_letter(int $colIdx): string {
+    $letter = '';
+    $idx = $colIdx + 1;
+    while ($idx > 0) {
+        $mod = ($idx - 1) % 26;
+        $letter = chr(65 + $mod) . $letter;
+        $idx = intdiv($idx - 1, 26);
+    }
+    return $letter;
+}
+
+/**
+ * Generate a minimal valid OOXML .xlsx workbook binary string using ZipArchive.
+ */
+function build_simple_xlsx(array $rows, string $sheetName = 'Sheet1'): ?string {
+    if (!class_exists('ZipArchive')) {
+        return null;
+    }
+    $cleanSheet = substr(preg_replace('/[:\\\\\/\?\*\[\]]/', '', $sheetName), 0, 31) ?: 'Sheet1';
+    $tmpPath = tempnam(sys_get_temp_dir(), 'ek_xlsx_');
+    if ($tmpPath === false) {
+        return null;
+    }
+
+    $zip = new ZipArchive();
+    if ($zip->open($tmpPath, ZipArchive::OVERWRITE) !== true) {
+        @unlink($tmpPath);
+        return null;
+    }
+
+    $stringsMap = [];
+    $stringsList = [];
+    $addSharedString = function(string $val) use (&$stringsMap, &$stringsList): int {
+        if (!isset($stringsMap[$val])) {
+            $stringsMap[$val] = count($stringsList);
+            $stringsList[] = $val;
+        }
+        return $stringsMap[$val];
+    };
+
+    $maxColCount = 1;
+    $colWidths = [];
+    foreach ($rows as $r) {
+        $rowVals = array_values($r);
+        $maxColCount = max($maxColCount, count($rowVals));
+        foreach ($rowVals as $cIdx => $cellVal) {
+            $strVal = (string)$cellVal;
+            $len = mb_strlen($strVal, 'UTF-8') + 4;
+            $colWidths[$cIdx] = max($colWidths[$cIdx] ?? 12, min(48, $len));
+        }
+    }
+
+    $sheetRowsXml = '';
+    foreach ($rows as $rIdx => $r) {
+        $rowNum = $rIdx + 1;
+        $styleAttr = ($rIdx === 0) ? ' s="1"' : '';
+        $cellsXml = '';
+        foreach (array_values($r) as $cIdx => $cellVal) {
+            $ref = xlsx_col_letter($cIdx) . $rowNum;
+            $sIdx = $addSharedString((string)$cellVal);
+            $cellsXml .= "<c r=\"{$ref}\" t=\"s\"{$styleAttr}><v>{$sIdx}</v></c>";
+        }
+        $sheetRowsXml .= "<row r=\"{$rowNum}\">{$cellsXml}</row>";
+    }
+
+    $colsXml = '<cols>';
+    for ($c = 0; $c < $maxColCount; $c++) {
+        $colNum = $c + 1;
+        $w = $colWidths[$c] ?? 16;
+        $colsXml .= "<col min=\"{$colNum}\" max=\"{$colNum}\" width=\"{$w}\" customWidth=\"1\"/>";
+    }
+    $colsXml .= '</cols>';
+
+    $ssXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="' . count($stringsList) . '" uniqueCount="' . count($stringsList) . '">';
+    foreach ($stringsList as $sVal) {
+        $esc = htmlspecialchars($sVal, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        $ssXml .= '<si><t xml:space="preserve">' . $esc . '</t></si>';
+    }
+    $ssXml .= '</sst>';
+
+    $sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . $colsXml
+        . '<sheetData>' . $sheetRowsXml . '</sheetData>'
+        . '</worksheet>';
+
+    $stylesXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        . '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+        . '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+        . '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+        . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        . '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+        . '</styleSheet>';
+
+    $escSheet = htmlspecialchars($cleanSheet, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    $workbookXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        . '<sheets><sheet name="' . $escSheet . '" sheetId="1" r:id="rId1"/></sheets>'
+        . '</workbook>';
+
+    $workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        . '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+        . '</Relationships>';
+
+    $rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        . '</Relationships>';
+
+    $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        . '<Default Extension="xml" ContentType="application/xml"/>'
+        . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        . '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+        . '</Types>';
+
+    $zip->addFromString('[Content_Types].xml', $contentTypes);
+    $zip->addFromString('_rels/.rels', $rootRels);
+    $zip->addFromString('xl/workbook.xml', $workbookXml);
+    $zip->addFromString('xl/_rels/workbook.xml.rels', $workbookRels);
+    $zip->addFromString('xl/styles.xml', $stylesXml);
+    $zip->addFromString('xl/sharedStrings.xml', $ssXml);
+    $zip->addFromString('xl/worksheets/sheet1.xml', $sheetXml);
+    $zip->close();
+
+    $binary = @file_get_contents($tmpPath);
+    @unlink($tmpPath);
+    return ($binary !== false) ? $binary : null;
+}
+
+function send_xlsx_download(array $rows, string $filename, string $sheetName = 'Sheet1'): void {
+    $binary = build_simple_xlsx($rows, $sheetName);
+    if ($binary === null) {
+        http_response_code(500);
+        echo json_encode(['status' => 'error', 'message' => 'Failed to build Excel workbook']);
+        exit;
+    }
+    while (ob_get_level()) {
+        ob_end_clean();
+    }
+    $safeName = preg_replace('/[^\w\.\-]/', '_', $filename);
+    header('Content-Description: File Transfer', true);
+    header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true);
+    header('Content-Disposition: attachment; filename="' . $safeName . '"', true);
+    header('Content-Length: ' . strlen($binary), true);
+    header('Cache-Control: private, must-revalidate, max-age=0', true);
+    header('X-Content-Type-Options: nosniff', true);
+    echo $binary;
+    exit;
+}
+
+function fetch_course_enrolled_students(mysqli $mysqli, int $courseId): array {
+    $stmt = $mysqli->prepare("
+        SELECT DISTINCT u.id, u.username, u.firstname, u.lastname, u.email, u.phone1 AS mobile, u.suspended
+        FROM mdl_user_enrolments ue
+        JOIN mdl_enrol e ON e.id = ue.enrolid
+        JOIN mdl_user u ON u.id = ue.userid
+        WHERE e.courseid = ? AND ue.status = 0 AND u.deleted = 0 AND u.id > 2
+          AND NOT EXISTS (
+              SELECT 1 FROM mdl_role_assignments ra
+              JOIN mdl_role r ON r.id = ra.roleid
+              JOIN mdl_context ctx ON ctx.id = ra.contextid
+              WHERE ra.userid = u.id AND ctx.contextlevel = 50 AND ctx.instanceid = ?
+                AND r.shortname IN ('courseadmin', 'editingteacher', 'teacher')
+          )
+        ORDER BY u.firstname ASC, u.lastname ASC, u.username ASC
+    ");
+    $list = [];
+    if ($stmt) {
+        $stmt->bind_param('ii', $courseId, $courseId);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        while ($row = $res->fetch_assoc()) {
+            $row['id'] = (int)$row['id'];
+            $row['role'] = 'student';
+            $row['role_label'] = 'Student Officer';
+            $row['mobile'] = normalize_phone_number($row['mobile'] ?? '');
+            $list[] = $row;
+        }
+        $stmt->close();
+    }
+    return $list;
+}
+
 function map_spreadsheet_columns(array $headerRow): array {
     $colMap = [
         'username' => -1,
@@ -782,6 +1061,8 @@ function map_spreadsheet_columns(array $headerRow): array {
         'lastname' => -1,
         'email' => -1,
         'dob' => -1,
+        'doj' => -1,
+        'academic_year' => -1,
         'mobile' => -1,
         'role' => -1,
         'courses' => -1,
@@ -811,6 +1092,12 @@ function map_spreadsheet_columns(array $headerRow): array {
         } elseif (in_array($h, ['dob', 'dateofbirth', 'birthdate', 'birthday'], true)) {
             $colMap['dob'] = $idx;
             $hasNamedHeader = true;
+        } elseif (in_array($h, ['doj', 'joiningdate', 'dateofjoining', 'joindate'], true)) {
+            $colMap['doj'] = $idx;
+            $hasNamedHeader = true;
+        } elseif (in_array($h, ['academicyear', 'acadyear', 'batchyear', 'sessionyear', 'year'], true)) {
+            $colMap['academic_year'] = $idx;
+            $hasNamedHeader = true;
         } elseif (in_array($h, ['mobile', 'phone', 'mobilenumber', 'phonenumber', 'contact'], true)) {
             $colMap['mobile'] = $idx;
             $hasNamedHeader = true;
@@ -833,11 +1120,13 @@ function map_spreadsheet_columns(array $headerRow): array {
             'firstname' => 2,
             'lastname' => 3,
             'dob' => 4,
-            'email' => 5,
-            'mobile' => 6,
-            'suspended' => 7,
-            'role' => 8,
-            'courses' => 9,
+            'doj' => 5,
+            'academic_year' => 6,
+            'email' => 7,
+            'mobile' => 8,
+            'suspended' => 9,
+            'role' => 10,
+            'courses' => -1,
         ];
     }
 
@@ -1025,7 +1314,7 @@ function can_user_access_course(mysqli $mysqli, array $currentUser, int $courseI
 
     if ($row) {
         if ($requireEdit) {
-            return in_array($row['shortname'], ['courseadmin', 'instituteadmin']);
+            return in_array($row['shortname'], ['courseadmin', 'instituteadmin', 'editingteacher', 'teacher'], true);
         }
         return true;
     }
@@ -1034,12 +1323,13 @@ function can_user_access_course(mysqli $mysqli, array $currentUser, int $courseI
         return false;
     }
 
-    // For viewing/downloading: check user enrolment
+    // For viewing/downloading: check user enrolment (and course active status for students)
     $stmt2 = $mysqli->prepare("
         SELECT ue.id 
         FROM mdl_user_enrolments ue
         JOIN mdl_enrol e ON e.id = ue.enrolid
-        WHERE ue.userid = ? AND e.courseid = ? AND ue.status = 0
+        JOIN mdl_course c ON c.id = e.courseid
+        WHERE ue.userid = ? AND e.courseid = ? AND ue.status = 0 AND c.visible = 1
         LIMIT 1
     ");
     $stmt2->bind_param('ii', $currentUser['id'], $courseId);
@@ -1449,8 +1739,7 @@ try {
             $user = $result->fetch_assoc();
             $stmt->close();
 
-            $isAccountActive = ($user && (int)$user['suspended'] === 0);
-            $targetHash = $isAccountActive ? $user['password'] : $dummyHash;
+            $targetHash = $user ? $user['password'] : $dummyHash;
 
             // Verify password against Moodle's hash (SHA-512 crypt format or bcrypt)
             $valid = false;
@@ -1460,7 +1749,18 @@ try {
                 $valid = password_verify($password, $targetHash);
             }
 
-            if (!$isAccountActive || !$valid) {
+            if ($user && $valid && (int)$user['suspended'] !== 0) {
+                log_audit_event($mysqli, 'AUTH_LOGIN_DEACTIVATED', 'user', $username, ['ip' => $clientIp], 'BLOCKED');
+                http_response_code(403);
+                echo json_encode([
+                    'status' => 'error',
+                    'account_deactivated' => true,
+                    'message' => 'Your account has been deactivated. Please contact the administrator.'
+                ]);
+                break;
+            }
+
+            if (!$user || !$valid) {
                 $failCount = record_login_failure($username, $clientIp);
                 $maxAttempts = 5;
                 $attemptsLeft = max(0, $maxAttempts - $failCount);
@@ -1563,15 +1863,19 @@ try {
             }
             $cohortQ->close();
 
-            // Get enrolled courses
+            // Get enrolled courses (only active courses for students)
             $enrolledCourses = [];
-            $enrolQ = $mysqli->prepare("
+            $enrolSql = "
                 SELECT c.id, c.shortname, c.fullname
                 FROM mdl_user_enrolments ue
                 JOIN mdl_enrol e ON e.id = ue.enrolid
                 JOIN mdl_course c ON c.id = e.courseid
                 WHERE ue.userid = ? AND c.id > 1 AND ue.status = 0
-            ");
+            ";
+            if ($role === 'student') {
+                $enrolSql .= " AND c.visible = 1";
+            }
+            $enrolQ = $mysqli->prepare($enrolSql);
             $enrolQ->bind_param('i', $user['id']);
             $enrolQ->execute();
             $enrolRes = $enrolQ->get_result();
@@ -1793,7 +2097,25 @@ try {
                     LEFT JOIN mdl_course_categories cat ON c.category = cat.id
                     INNER JOIN mdl_enrol e ON e.courseid = c.id
                     INNER JOIN mdl_user_enrolments ue ON ue.enrolid = e.id
-                    WHERE c.id > 1 AND ue.userid = ? AND ue.status = 0
+                    WHERE c.id > 1 AND c.visible = 1 AND ue.userid = ? AND ue.status = 0
+                    ORDER BY c.category ASC, c.id ASC
+                ";
+                $stmt = $mysqli->prepare($sql);
+                $stmt->bind_param('i', $currentUser['id']);
+                $stmt->execute();
+                $result = $stmt->get_result();
+            } elseif ($currentUser['role'] === 'courseadmin') {
+                $sql = "
+                    SELECT DISTINCT c.id, c.fullname, c.shortname, c.idnumber, c.summary, c.category, c.visible,
+                           cat.name AS category_name, cat.idnumber AS category_code
+                    FROM mdl_course c
+                    LEFT JOIN mdl_course_categories cat ON c.category = cat.id
+                    INNER JOIN mdl_context ctx ON ctx.instanceid = c.id AND ctx.contextlevel = 50
+                    INNER JOIN mdl_role_assignments ra ON ra.contextid = ctx.id
+                    INNER JOIN mdl_role r ON r.id = ra.roleid
+                    WHERE c.id > 1
+                      AND ra.userid = ?
+                      AND r.shortname IN ('courseadmin', 'editingteacher', 'teacher')
                     ORDER BY c.category ASC, c.id ASC
                 ";
                 $stmt = $mysqli->prepare($sql);
@@ -1890,6 +2212,7 @@ try {
             $summary = trim($body['summary'] ?? '');
             $categoryId = (int)($body['category_id'] ?? 0);
             $visible = isset($body['visible']) ? (int)$body['visible'] : 1;
+            $courseAdminId = isset($body['course_admin_id']) ? (int)$body['course_admin_id'] : 0;
 
             if (empty($fullname) || empty($shortname)) {
                 http_response_code(400);
@@ -1939,8 +2262,17 @@ try {
             $secStmt->execute();
             $secStmt->close();
 
+            if ($courseAdminId > 0) {
+                assign_user_course_enrolment($mysqli, $courseAdminId, $courseId, 'courseadmin');
+            }
+
             $currentUser = get_current_user_session();
-            log_audit_event($mysqli, 'COURSE_CREATE', 'course', (string)$courseId, ['fullname' => $fullname, 'shortname' => $shortname], 'SUCCESS', $currentUser);
+            log_audit_event($mysqli, 'COURSE_CREATE', 'course', (string)$courseId, [
+                'fullname' => $fullname,
+                'shortname' => $shortname,
+                'category_id' => $categoryId,
+                'admin_id' => $courseAdminId
+            ], 'SUCCESS', $currentUser);
 
             echo json_encode([
                 'status' => 'success',
@@ -2274,6 +2606,151 @@ try {
             break;
 
         // =====================================================================
+        // ACADEMIC YEARS: List
+        // =====================================================================
+        case 'academic-years':
+            require_auth();
+            ensure_otc_academic_years_table($mysqli);
+            ensure_otc_user_profiles_table($mysqli);
+            $result = $mysqli->query("
+                SELECT ay.id, ay.name, COALESCE(cnt.cnt, 0) AS user_count
+                FROM mdl_otc_academic_years ay
+                LEFT JOIN (
+                    SELECT up.academic_year, COUNT(*) AS cnt
+                    FROM mdl_otc_user_profiles up
+                    JOIN mdl_user u ON u.id = up.userid
+                    WHERE u.deleted = 0 AND u.id > 2 AND u.username != 'siteadmin' AND up.academic_year IS NOT NULL AND up.academic_year != ''
+                    GROUP BY up.academic_year
+                ) cnt ON cnt.academic_year = ay.name
+                ORDER BY ay.name ASC, ay.id ASC
+            ");
+            $years = [];
+            if ($result) {
+                while ($row = $result->fetch_assoc()) {
+                    $row['id'] = (int)$row['id'];
+                    $row['user_count'] = (int)$row['user_count'];
+                    $years[] = $row;
+                }
+                $result->free();
+            }
+            echo json_encode(['status' => 'success', 'data' => $years]);
+            break;
+
+        // =====================================================================
+        // ACADEMIC YEARS: Create (Institute Admin & Course Admin)
+        // =====================================================================
+        case 'academic-years-create':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            ensure_otc_academic_years_table($mysqli);
+
+            $name = trim((string)($body['name'] ?? ''));
+            if ($name === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Academic Year is required']);
+                break;
+            }
+            if (strlen($name) > 100) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Academic Year must be 100 characters or fewer']);
+                break;
+            }
+
+            $dupChk = $mysqli->prepare("SELECT id FROM mdl_otc_academic_years WHERE LOWER(name) = LOWER(?) LIMIT 1");
+            $dupChk->bind_param('s', $name);
+            $dupChk->execute();
+            if ($dupChk->get_result()->fetch_assoc()) {
+                $dupChk->close();
+                http_response_code(409);
+                echo json_encode(['status' => 'error', 'message' => "Academic Year '{$name}' already exists"]);
+                break;
+            }
+            $dupChk->close();
+
+            $ins = $mysqli->prepare("INSERT INTO mdl_otc_academic_years (name, timecreated, timemodified) VALUES (?, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())");
+            $ins->bind_param('s', $name);
+            $ins->execute();
+            $newYearId = (int)$ins->insert_id;
+            $ins->close();
+
+            log_audit_event($mysqli, 'ACADEMIC_YEAR_CREATE', 'academic_year', (string)$newYearId, ['name' => $name], 'SUCCESS', $currentUser);
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => "Academic Year '{$name}' created successfully",
+                'data' => [
+                    'id' => $newYearId,
+                    'name' => $name,
+                    'user_count' => 0
+                ]
+            ]);
+            break;
+
+        // =====================================================================
+        // ACADEMIC YEARS: Delete (Institute Admin & Course Admin)
+        // =====================================================================
+        case 'academic-years-delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            ensure_otc_academic_years_table($mysqli);
+            ensure_otc_user_profiles_table($mysqli);
+
+            $ayId = (int)($body['academic_year_id'] ?? $body['id'] ?? ($_GET['id'] ?? 0));
+            if ($ayId <= 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid Academic Year ID is required']);
+                break;
+            }
+
+            $chk = $mysqli->prepare("SELECT id, name FROM mdl_otc_academic_years WHERE id = ? LIMIT 1");
+            $chk->bind_param('i', $ayId);
+            $chk->execute();
+            $ayRow = $chk->get_result()->fetch_assoc();
+            $chk->close();
+            if (!$ayRow) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Academic Year not found']);
+                break;
+            }
+
+            $cntChk = $mysqli->prepare("
+                SELECT COUNT(*) AS cnt
+                FROM mdl_otc_user_profiles up
+                JOIN mdl_user u ON u.id = up.userid
+                WHERE u.deleted = 0 AND u.id > 2 AND u.username != 'siteadmin' AND up.academic_year = ?
+            ");
+            $cntChk->bind_param('s', $ayRow['name']);
+            $cntChk->execute();
+            $usrCount = (int)($cntChk->get_result()->fetch_assoc()['cnt'] ?? 0);
+            $cntChk->close();
+            if ($usrCount > 0) {
+                http_response_code(409);
+                echo json_encode(['status' => 'error', 'message' => "Cannot delete '{$ayRow['name']}' because {$usrCount} user(s) are assigned to it"]);
+                break;
+            }
+
+            $del = $mysqli->prepare("DELETE FROM mdl_otc_academic_years WHERE id = ?");
+            $del->bind_param('i', $ayId);
+            $del->execute();
+            $del->close();
+
+            log_audit_event($mysqli, 'ACADEMIC_YEAR_DELETE', 'academic_year', (string)$ayId, ['name' => $ayRow['name']], 'SUCCESS', $currentUser);
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => "Academic Year '{$ayRow['name']}' deleted successfully"
+            ]);
+            break;
+
+        // =====================================================================
         // COHORTS: List (Institute Admin only)
         // =====================================================================
         case 'cohorts':
@@ -2325,9 +2802,9 @@ try {
             ensure_otc_user_credentials_table($mysqli);
             ensure_otc_user_profiles_table($mysqli);
 
-            // Fetch paginated records with credentials & profile DOB
+            // Fetch paginated records with credentials & profile DOB/DOJ/Academic Year
             $dataSql = "
-                SELECT u.id, u.username, u.firstname, u.lastname, u.email, up.dob, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess, u.password AS pass_hash, uc.password_enc
+                SELECT u.id, u.username, u.firstname, u.lastname, u.email, up.dob, up.doj, up.academic_year, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess, u.password AS pass_hash, uc.password_enc
                 FROM mdl_user u
                 LEFT JOIN mdl_otc_user_credentials uc ON uc.userid = u.id
                 LEFT JOIN mdl_otc_user_profiles up ON up.userid = u.id
@@ -2500,6 +2977,18 @@ try {
                     break;
                 }
             }
+            $rawDoj = trim((string)($body['doj'] ?? $body['joining_date'] ?? $body['date_of_joining'] ?? ''));
+            $dojNormalized = null;
+            if ($rawDoj !== '') {
+                $dojNormalized = normalize_dob_string($rawDoj);
+                if ($dojNormalized === '') {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Invalid Date of Joining format (expected YYYY-MM-DD)']);
+                    break;
+                }
+            }
+            $academicYear = trim((string)($body['academic_year'] ?? ''));
+            $academicYearVal = ($academicYear !== '') ? $academicYear : null;
             $mobile = trim($body['mobile'] ?? $body['phone'] ?? '');
             $password = $body['password'] ?? '';
             if ($password === '' && $firstname !== '' && $dobNormalized !== null) {
@@ -2510,9 +2999,9 @@ try {
             $courseIds = is_array($body['course_ids'] ?? null) ? $body['course_ids'] : [];
 
             // All fields are strictly required
-            if (empty($username) || empty($password) || empty($firstname) || empty($lastname) || empty($email) || empty($mobile)) {
+            if (empty($username) || empty($password) || empty($firstname) || empty($lastname) || empty($email) || empty($mobile) || $academicYearVal === null) {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'All fields (Username, Password, First Name, Last Name, Official Email, Mobile Number) are required']);
+                echo json_encode(['status' => 'error', 'message' => 'All required fields (Username, Password, First Name, Last Name, Official Email, Mobile Number, Academic Year) must be provided']);
                 break;
             }
 
@@ -2554,9 +3043,9 @@ try {
             }
             $dupEmail->close();
             $cleanMobile = preg_replace('/\D/', '', $mobile);
-            if (strlen($cleanMobile) < 10 || strlen($cleanMobile) > 15) {
+            if (!preg_match('/^\d{10}$/', $mobile) || strlen($cleanMobile) !== 10) {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Mobile number is required and must contain at least 10 valid digits']);
+                echo json_encode(['status' => 'error', 'message' => 'Mobile number must be exactly 10 digits']);
                 break;
             }
             $clean10 = substr($cleanMobile, -10);
@@ -2597,12 +3086,6 @@ try {
                 break;
             }
 
-            if (empty($courseIds) && $suspended === 0 && $role !== 'instituteadmin') {
-                http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'At least one course must be assigned to an active user']);
-                break;
-            }
-
             // Check duplicate username
             $dup = $mysqli->prepare("SELECT id FROM mdl_user WHERE username = ? AND deleted = 0 LIMIT 1");
             $dup->bind_param('s', $username);
@@ -2628,8 +3111,12 @@ try {
             $newUserId = (int)$stmt->insert_id;
             $stmt->close();
 
-            if ($dobNormalized !== null) {
-                save_user_dob($mysqli, $newUserId, $dobNormalized);
+            $profileFields = [];
+            if ($dobNormalized !== null) $profileFields['dob'] = $dobNormalized;
+            if ($dojNormalized !== null) $profileFields['doj'] = $dojNormalized;
+            if ($academicYearVal !== null) $profileFields['academic_year'] = $academicYearVal;
+            if (!empty($profileFields)) {
+                save_user_profile($mysqli, $newUserId, $profileFields);
             }
 
             ensure_otc_user_credentials_table($mysqli);
@@ -2698,24 +3185,65 @@ try {
             if ($format === 'csv') {
                 header('Content-Type: text/csv; charset=utf-8');
                 header('Content-Disposition: attachment; filename="ekalavya_officers_template.csv"');
-                echo "username,password,firstname,lastname,dob,email,mobile,status,role,courses\n";
-                echo "AMC010,Vikr@1503,Vikram,Singh,1990-03-15,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n";
-                echo "AMC011,Pooj@2207,Pooja,Nair,1992-07-22,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n";
-                echo "AMC012,Raje@0811,Rajesh,Sharma,1988-11-08,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC; MOJCC\n";
-                echo "AMC013,Suni@1201,Sunita,Verma,1991-01-12,sunita.verma@amc.gov.in,+91 94150 12004,No,instituteadmin,\n";
+                echo "username,password,firstname,lastname,dob,joining_date,academic_year,email,mobile,status,role\n";
+                echo "AMC010,Vikr@1503,Vikram,Singh,15-03-1990,15-01-2026,2025-2026,vikram.singh@amc.gov.in,9415099001,Yes,student\n";
+                echo "AMC011,Pooj@2207,Pooja,Nair,22-07-1992,15-01-2026,2025-2026,pooja.nair@amc.gov.in,9415099002,Yes,student\n";
+                echo "AMC012,Raje@0811,Rajesh,Sharma,08-11-1988,01-07-2025,2025-2026,rajesh.sharma@amc.gov.in,9415099003,Yes,courseadmin\n";
+                echo "AMC013,Suni@1201,Sunita,Verma,12-01-1991,10-06-2024,2025-2026,sunita.verma@amc.gov.in,9415099004,No,instituteadmin\n";
                 exit;
             } else {
-                $templatePath = __DIR__ . '/../frontend/ekalavya_users_template.xlsx';
+                $templatePath = __DIR__ . '/ekalavya_users_template.xlsx';
+                if (!file_exists($templatePath)) {
+                    $templatePath = __DIR__ . '/../frontend/ekalavya_users_template.xlsx';
+                }
                 if (!file_exists($templatePath)) {
                     $templatePath = __DIR__ . '/../test_bulk_users.xlsx';
                 }
                 if (file_exists($templatePath)) {
+                    $streamPath = $templatePath;
+                    $tmpCopy = null;
+                    if (class_exists('ZipArchive')) {
+                        ensure_otc_academic_years_table($mysqli);
+                        $ayRes = $mysqli->query("SELECT name FROM mdl_otc_academic_years ORDER BY name ASC, id ASC");
+                        $ayNames = [];
+                        if ($ayRes) {
+                            while ($ayR = $ayRes->fetch_assoc()) {
+                                if (!empty($ayR['name'])) $ayNames[] = str_replace('"', '', $ayR['name']);
+                            }
+                            $ayRes->free();
+                        }
+                        if (!empty($ayNames)) {
+                            $tmpCopy = tempnam(sys_get_temp_dir(), 'ek_tpl_') . '.xlsx';
+                            if (@copy($templatePath, $tmpCopy)) {
+                                $zip = new ZipArchive();
+                                if ($zip->open($tmpCopy) === true) {
+                                    $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+                                    if ($sheetXml !== false) {
+                                        $ayFormula = htmlspecialchars('"' . implode(',', $ayNames) . '"', ENT_XML1);
+                                        $updatedXml = preg_replace(
+                                            '/(<dataValidation[^>]*sqref="G4:G500"[^>]*>.*?<formula1>)(.*?)(<\/formula1>)/s',
+                                            '${1}' . $ayFormula . '${3}',
+                                            $sheetXml
+                                        );
+                                        if ($updatedXml !== null && $updatedXml !== $sheetXml) {
+                                            $zip->addFromString('xl/worksheets/sheet1.xml', $updatedXml);
+                                            $streamPath = $tmpCopy;
+                                        }
+                                    }
+                                    $zip->close();
+                                }
+                            }
+                        }
+                    }
                     while (ob_get_level()) { ob_end_clean(); }
                     header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
                     header('Content-Disposition: attachment; filename="ekalavya_officers_bulk_upload_template.xlsx"');
-                    header('Content-Length: ' . filesize($templatePath));
-                    header('Cache-Control: private, max-age=3600');
-                    readfile($templatePath);
+                    header('Content-Length: ' . filesize($streamPath));
+                    header('Cache-Control: private, no-cache, must-revalidate');
+                    readfile($streamPath);
+                    if ($tmpCopy && file_exists($tmpCopy)) {
+                        @unlink($tmpCopy);
+                    }
                     exit;
                 } else {
                     http_response_code(404);
@@ -2971,7 +3499,7 @@ try {
             $totalPreviewErrors = 0;
             $errorSummaryList = [];
 
-            for ($i = $startIdx; $i < count($rows) && count($sampleRows) < 10; $i++) {
+            for ($i = $startIdx; $i < count($rows); $i++) {
                 $sampleRow = array_values($rows[$i]);
                 $uIdx = $colMap['username'] ?? -1;
                 $uName = ($uIdx >= 0 && isset($sampleRow[$uIdx])) ? trim((string)$sampleRow[$uIdx]) : '';
@@ -3058,6 +3586,19 @@ try {
                     }
                 }
 
+                // Validate Joining Date (optional unless malformed)
+                $jIdx = $colMap['doj'] ?? -1;
+                $dojVal = ($jIdx >= 0 && isset($sampleRow[$jIdx])) ? trim((string)$sampleRow[$jIdx]) : '';
+                if ($dojVal !== '') {
+                    $dojNormPreview = normalize_dob_string($dojVal);
+                    if ($dojNormPreview === '') {
+                        $rErrors['doj'] = "Invalid Date of Joining '{$dojVal}' (use YYYY-MM-DD or DD/MM/YYYY).";
+                    } elseif ($jIdx >= 0) {
+                        $sampleRow[$jIdx] = $dojNormPreview;
+                        $sampleRows[count($sampleRows) - 1][$jIdx] = $dojNormPreview;
+                    }
+                }
+
                 // Auto-fill password in preview if blank and First Name + DOB provided
                 $pIdx = $colMap['password'] ?? -1;
                 if ($pIdx >= 0 && trim((string)($sampleRow[$pIdx] ?? '')) === '' && $fVal !== '' && $dobNormPreview !== null && $dobNormPreview !== '') {
@@ -3066,7 +3607,7 @@ try {
                     $sampleRows[count($sampleRows) - 1][$pIdx] = $genPwd;
                 }
 
-                // Validate courses
+                // Optional courses validation (if legacy courses column exists with non-empty values)
                 $cIdx = $colMap['courses'] ?? -1;
                 $sIdx = $colMap['suspended'] ?? -1;
                 $rIdx = $colMap['role'] ?? -1;
@@ -3078,15 +3619,11 @@ try {
 
                 if ($cIdx >= 0 && isset($sampleRow[$cIdx])) {
                     $coursesRaw = trim((string)$sampleRow[$cIdx]);
-                    if ($isInstAdminPreview) {
-                        // Course field should be blank / ignored for Institute Admin
-                    } elseif ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
+                    if (!$isInstAdminPreview && $coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
                         $cIds = resolve_course_tokens_to_ids($coursesRaw, $allCourses);
                         if (empty($cIds) && !$isSuspended) {
                             $rErrors['courses'] = "No valid courses found matching '{$coursesRaw}'.";
                         }
-                    } elseif (!$isSuspended) {
-                        $rErrors['courses'] = "Assigned courses required for active accounts.";
                     }
                 }
 
@@ -3570,22 +4107,17 @@ try {
                     continue;
                 }
 
-                // 8. Validate Courses (Blank for Institute Admin, Optional for Deactive, Required for Active Students/Course Admins)
+                // 8. Courses (optional; if legacy column exists with tokens, validate & assign, never required)
                 $coursesRaw = trim($getVal('courses'));
                 $isSuspended = ($suspended === 1);
                 $courseIds = [];
 
-                if ($role === 'instituteadmin') {
-                    $courseIds = [];
-                } elseif ($coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
+                if ($role !== 'instituteadmin' && $coursesRaw !== '' && !in_array(strtolower($coursesRaw), ['none', 'n/a', 'na', '-', 'nil'], true)) {
                     $courseIds = resolve_course_tokens_to_ids($coursesRaw, $allCourses);
                     if (empty($courseIds) && !$isSuspended) {
                         $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "No valid courses found matching '$coursesRaw'"];
                         continue;
                     }
-                } elseif (!$isSuspended) {
-                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'At least one assigned course code is required (e.g. MOBC) for active accounts'];
-                    continue;
                 }
 
                 // 9. Check Existing User in database (Update Status/Profile or Create New)
@@ -3604,6 +4136,32 @@ try {
                         $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "Invalid DOB format '{$rawDobBulk}' (expected YYYY-MM-DD or DD/MM/YYYY)"];
                         continue;
                     }
+                }
+
+                $rawDojBulk = $getVal('doj');
+                $dojBulk = null;
+                if ($rawDojBulk !== '') {
+                    $dojBulk = normalize_dob_string($rawDojBulk);
+                    if ($dojBulk === '') {
+                        $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => "Invalid Joining Date format '{$rawDojBulk}' (expected YYYY-MM-DD or DD/MM/YYYY)"];
+                        continue;
+                    }
+                }
+
+                $academicYearBulk = trim($getVal('academic_year'));
+                if ($academicYearBulk !== '') {
+                    ensure_otc_academic_years_table($mysqli);
+                    $ayChk = $mysqli->prepare("SELECT name FROM mdl_otc_academic_years WHERE LOWER(name) = LOWER(?) LIMIT 1");
+                    if ($ayChk) {
+                        $ayChk->bind_param('s', $academicYearBulk);
+                        $ayChk->execute();
+                        if ($ayRow = $ayChk->get_result()->fetch_assoc()) {
+                            $academicYearBulk = $ayRow['name'];
+                        }
+                        $ayChk->close();
+                    }
+                } else {
+                    $academicYearBulk = null;
                 }
 
                 if ($existing) {
@@ -3626,8 +4184,12 @@ try {
                     $upStmt->execute();
                     $upStmt->close();
 
-                    if ($dobBulk !== null) {
-                        save_user_dob($mysqli, $existingId, $dobBulk);
+                    $upProfileFields = [];
+                    if ($dobBulk !== null) $upProfileFields['dob'] = $dobBulk;
+                    if ($dojBulk !== null) $upProfileFields['doj'] = $dojBulk;
+                    if ($academicYearBulk !== null) $upProfileFields['academic_year'] = $academicYearBulk;
+                    if (!empty($upProfileFields)) {
+                        save_user_profile($mysqli, $existingId, $upProfileFields);
                     }
 
                     ensure_otc_user_credentials_table($mysqli);
@@ -3707,8 +4269,12 @@ try {
                 $newUserId = (int)$stmt->insert_id;
                 $stmt->close();
 
-                if ($dobBulk !== null) {
-                    save_user_dob($mysqli, $newUserId, $dobBulk);
+                $insProfileFields = [];
+                if ($dobBulk !== null) $insProfileFields['dob'] = $dobBulk;
+                if ($dojBulk !== null) $insProfileFields['doj'] = $dojBulk;
+                if ($academicYearBulk !== null) $insProfileFields['academic_year'] = $academicYearBulk;
+                if (!empty($insProfileFields)) {
+                    save_user_profile($mysqli, $newUserId, $insProfileFields);
                 }
 
                 ensure_otc_user_credentials_table($mysqli);
@@ -3837,6 +4403,20 @@ try {
                     break;
                 }
             }
+            $hasDojField = array_key_exists('doj', $body) || array_key_exists('joining_date', $body) || array_key_exists('date_of_joining', $body);
+            $rawDoj = trim((string)($body['doj'] ?? $body['joining_date'] ?? $body['date_of_joining'] ?? ''));
+            $dojNormalized = null;
+            if ($hasDojField && $rawDoj !== '') {
+                $dojNormalized = normalize_dob_string($rawDoj);
+                if ($dojNormalized === '') {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Invalid Date of Joining format (expected YYYY-MM-DD)']);
+                    break;
+                }
+            }
+            $hasAcademicYearField = array_key_exists('academic_year', $body);
+            $rawAy = trim((string)($body['academic_year'] ?? ''));
+            $academicYearVal = ($rawAy !== '') ? $rawAy : null;
             $mobile = trim($body['mobile'] ?? $body['phone'] ?? '');
             $suspended = isset($body['suspended']) ? (int)$body['suspended'] : 0;
             $role = !empty($body['role']) ? normalize_user_role($body['role']) : '';
@@ -3852,6 +4432,11 @@ try {
             if (empty($firstname) || empty($lastname) || empty($email) || empty($mobile)) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'All profile fields (First Name, Last Name, Official Email, Mobile Number) are required']);
+                break;
+            }
+            if ($hasAcademicYearField && $academicYearVal === null) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Academic Year is required']);
                 break;
             }
 
@@ -3888,9 +4473,9 @@ try {
             }
             $dupEmail->close();
             $cleanMobile = preg_replace('/\D/', '', $mobile);
-            if (strlen($cleanMobile) < 10 || strlen($cleanMobile) > 15) {
+            if (!preg_match('/^\d{10}$/', $mobile) || strlen($cleanMobile) !== 10) {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Mobile number must contain at least 10 valid digits']);
+                echo json_encode(['status' => 'error', 'message' => 'Mobile number must be exactly 10 digits']);
                 break;
             }
 
@@ -3970,8 +4555,12 @@ try {
             $stmt->execute();
             $stmt->close();
 
-            if ($hasDobField) {
-                save_user_dob($mysqli, $userId, $dobNormalized);
+            $upFields = [];
+            if ($hasDobField) $upFields['dob'] = $dobNormalized;
+            if ($hasDojField) $upFields['doj'] = $dojNormalized;
+            if ($hasAcademicYearField) $upFields['academic_year'] = $academicYearVal;
+            if (!empty($upFields)) {
+                save_user_profile($mysqli, $userId, $upFields);
             }
 
             ensure_otc_user_credentials_table($mysqli);
@@ -4113,6 +4702,173 @@ try {
                 http_response_code(500);
                 echo json_encode(['status' => 'error', 'message' => 'Failed to delete user: ' . $e->getMessage()]);
             }
+            break;
+
+        // =====================================================================
+        // USERS: Bulk Delete Selected Users (Institute Admin ONLY)
+        // =====================================================================
+        case 'users-bulk-delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $rawIds = $body['user_ids'] ?? [];
+            if (!is_array($rawIds) || empty($rawIds)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Select at least one user to delete']);
+                break;
+            }
+
+            $userIds = array_values(array_unique(array_filter(array_map('intval', $rawIds), fn($id) => $id > 2 && $id !== (int)$currentUser['id'])));
+            if (empty($userIds)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'No eligible users selected for deletion']);
+                break;
+            }
+
+            $now = time();
+            $deletedCount = 0;
+            $skippedUsers = [];
+
+            foreach ($userIds as $uid) {
+                $stmtChk = $mysqli->prepare("SELECT id, username, email FROM mdl_user WHERE id = ? AND deleted = 0 LIMIT 1");
+                $stmtChk->bind_param('i', $uid);
+                $stmtChk->execute();
+                $targetUser = $stmtChk->get_result()->fetch_assoc();
+                $stmtChk->close();
+
+                if (!$targetUser || $targetUser['username'] === 'siteadmin') {
+                    $skippedUsers[] = $uid;
+                    continue;
+                }
+
+                $deletedUsername = $targetUser['username'] . '.' . $now . '.' . $uid;
+                $deletedEmail = $now . '.' . $uid . '.' . ($targetUser['email'] ?: 'deleted@ekalavya.local');
+
+                $mysqli->begin_transaction();
+                try {
+                    $delStmt = $mysqli->prepare("UPDATE mdl_user SET deleted = 1, suspended = 1, username = ?, email = ?, timemodified = ? WHERE id = ?");
+                    $delStmt->bind_param('ssii', $deletedUsername, $deletedEmail, $now, $uid);
+                    $delStmt->execute();
+                    $delStmt->close();
+
+                    $delRoles = $mysqli->prepare("DELETE FROM mdl_role_assignments WHERE userid = ?");
+                    $delRoles->bind_param('i', $uid);
+                    $delRoles->execute();
+                    $delRoles->close();
+
+                    $delEnrols = $mysqli->prepare("DELETE FROM mdl_user_enrolments WHERE userid = ?");
+                    $delEnrols->bind_param('i', $uid);
+                    $delEnrols->execute();
+                    $delEnrols->close();
+
+                    try {
+                        $delSessions = $mysqli->prepare("DELETE FROM mdl_sessions WHERE userid = ?");
+                        if ($delSessions) {
+                            $delSessions->bind_param('i', $uid);
+                            $delSessions->execute();
+                            $delSessions->close();
+                        }
+                    } catch (\Throwable $te) {}
+
+                    $mysqli->commit();
+                    $deletedCount++;
+                    log_audit_event($mysqli, 'USER_DELETE', 'user', (string)$uid, [
+                        'deleted_username' => $targetUser['username'],
+                        'deleted_by' => $currentUser['username'],
+                        'bulk' => true
+                    ], 'SUCCESS', $currentUser);
+                } catch (\Throwable $e) {
+                    $mysqli->rollback();
+                    $skippedUsers[] = $uid;
+                }
+            }
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => $deletedCount === 1 ? '1 user deleted successfully' : "{$deletedCount} users deleted successfully",
+                'data' => [
+                    'deleted_count' => $deletedCount,
+                    'skipped' => $skippedUsers
+                ]
+            ]);
+            break;
+
+        // =====================================================================
+        // USERS: Bulk Status Update (Institute Admin ONLY)
+        // =====================================================================
+        case 'users-bulk-status':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $rawIds = $body['user_ids'] ?? [];
+            if (!isset($body['suspended']) || !in_array((string)$body['suspended'], ['0', '1'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid status (0 = Active or 1 = Deactive) is required']);
+                break;
+            }
+            $suspended = (int)$body['suspended'];
+            if (!is_array($rawIds) || empty($rawIds)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Select at least one user to update']);
+                break;
+            }
+
+            $updatedCount = 0;
+            $skippedSelf = false;
+            $statusLabel = $suspended === 1 ? 'Deactive' : 'Active';
+
+            foreach (array_values(array_unique(array_map('intval', $rawIds))) as $uid) {
+                if ($uid <= 2) continue;
+                if ($uid === (int)$currentUser['id'] && $suspended === 1) {
+                    $skippedSelf = true;
+                    continue;
+                }
+                $chkU = $mysqli->prepare("SELECT id, username FROM mdl_user WHERE id = ? AND deleted = 0 LIMIT 1");
+                $chkU->bind_param('i', $uid);
+                $chkU->execute();
+                $uRow = $chkU->get_result()->fetch_assoc();
+                $chkU->close();
+                if (!$uRow || $uRow['username'] === 'siteadmin') continue;
+
+                $upd = $mysqli->prepare("UPDATE mdl_user SET suspended = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ? AND deleted = 0");
+                $upd->bind_param('ii', $suspended, $uid);
+                $upd->execute();
+                $upd->close();
+
+                if ($suspended === 1) {
+                    try {
+                        $delSessions = $mysqli->prepare("DELETE FROM mdl_sessions WHERE userid = ?");
+                        if ($delSessions) {
+                            $delSessions->bind_param('i', $uid);
+                            $delSessions->execute();
+                            $delSessions->close();
+                        }
+                    } catch (\Throwable $te) {}
+                }
+                $updatedCount++;
+            }
+
+            log_audit_event($mysqli, 'USER_BULK_STATUS_UPDATE', 'user', 'bulk', [
+                'updated_count' => $updatedCount,
+                'suspended' => $suspended,
+                'status_label' => $statusLabel
+            ], 'SUCCESS', $currentUser);
+
+            $extraMsg = $skippedSelf ? ' (Your own active session account was kept Active)' : '';
+            echo json_encode([
+                'status' => 'success',
+                'message' => ($updatedCount === 1 ? "1 user updated to {$statusLabel}" : "{$updatedCount} users updated to {$statusLabel}") . $extraMsg,
+                'data' => [
+                    'updated_count' => $updatedCount,
+                    'suspended' => $suspended
+                ]
+            ]);
             break;
 
         // =====================================================================
@@ -4356,35 +5112,8 @@ try {
             }
             require_course_access($mysqli, $currentUser, $courseId, false);
 
-            $stmt = $mysqli->prepare("
-                SELECT DISTINCT u.id, u.username, u.firstname, u.lastname, u.email, u.phone1 AS mobile, u.suspended
-                FROM mdl_user_enrolments ue
-                JOIN mdl_enrol e ON e.id = ue.enrolid
-                JOIN mdl_user u ON u.id = ue.userid
-                WHERE e.courseid = ? AND ue.status = 0 AND u.deleted = 0 AND u.id > 2
-                  AND NOT EXISTS (
-                      SELECT 1 FROM mdl_role_assignments ra
-                      JOIN mdl_role r ON r.id = ra.roleid
-                      JOIN mdl_context ctx ON ctx.id = ra.contextid
-                      WHERE ra.userid = u.id AND ctx.contextlevel = 50 AND ctx.instanceid = ?
-                        AND r.shortname IN ('courseadmin', 'editingteacher', 'teacher')
-                  )
-                ORDER BY u.firstname ASC, u.lastname ASC, u.username ASC
-            ");
-            $stmt->bind_param('ii', $courseId, $courseId);
-            $stmt->execute();
-            $res = $stmt->get_result();
-            $enrolledList = [];
-            $enrolledIds = [];
-            while ($row = $res->fetch_assoc()) {
-                $row['id'] = (int)$row['id'];
-                $row['role'] = 'student';
-                $row['role_label'] = 'Student Officer';
-                $row['mobile'] = normalize_phone_number($row['mobile'] ?? '');
-                $enrolledList[] = $row;
-                $enrolledIds[] = $row['id'];
-            }
-            $stmt->close();
+            $enrolledList = fetch_course_enrolled_students($mysqli, $courseId);
+            $enrolledIds = array_map(fn($u) => (int)$u['id'], $enrolledList);
 
             // Load available students not yet enrolled in this course (for Add Student dropdown)
             $availableStudents = [];
@@ -4414,6 +5143,64 @@ try {
                 'data' => $enrolledList,
                 'available_students' => $availableStudents
             ]);
+            break;
+
+        // =====================================================================
+        // COURSE ENROLLED: Export enrolled students list as Excel (.xlsx)
+        // =====================================================================
+        case 'course-enrolled-export':
+            $currentUser = require_auth();
+            $courseId = (int)($_GET['course_id'] ?? 0);
+            if ($courseId < 2) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid course_id is required']);
+                break;
+            }
+            require_course_access($mysqli, $currentUser, $courseId, false);
+
+            $cStmt = $mysqli->prepare("SELECT shortname, fullname FROM mdl_course WHERE id = ? LIMIT 1");
+            $cStmt->bind_param('i', $courseId);
+            $cStmt->execute();
+            $cRow = $cStmt->get_result()->fetch_assoc();
+            $cStmt->close();
+            $cShort = trim((string)($cRow['shortname'] ?? ''));
+            $cFull = trim((string)($cRow['fullname'] ?? ''));
+            $code = preg_replace('/[^A-Za-z0-9_\-]/', '_', $cShort !== '' ? $cShort : 'course');
+            $courseDisplayName = ($cShort !== '' && $cFull !== '' && strcasecmp($cShort, $cFull) !== 0)
+                ? ($cShort . ' - ' . $cFull)
+                : ($cFull !== '' ? $cFull : ($cShort !== '' ? $cShort : 'Course'));
+
+            $enrolledList = fetch_course_enrolled_students($mysqli, $courseId);
+            $xlsxRows = [['Username', 'Name', 'Email', 'Course Name', 'Status']];
+            foreach ($enrolledList as $u) {
+                $fullName = trim(($u['firstname'] ?? '') . ' ' . ($u['lastname'] ?? ''));
+                $statusStr = ((int)($u['suspended'] ?? 0) === 1) ? 'Deactive' : 'Active';
+                $xlsxRows[] = [
+                    $u['username'] ?? '',
+                    $fullName,
+                    $u['email'] ?? '',
+                    $courseDisplayName,
+                    $statusStr
+                ];
+            }
+
+            log_audit_event($mysqli, 'COURSE_ENROLLED_EXPORT', 'course', (string)$courseId, [
+                'count' => count($enrolledList)
+            ], 'SUCCESS', $currentUser);
+
+            send_xlsx_download($xlsxRows, "enrolled_students_{$code}.xlsx", 'Enrolled Students');
+            break;
+
+        // =====================================================================
+        // COURSE ENROLLED: Download Sample Excel (.xlsx) for Add Student Import
+        // =====================================================================
+        case 'course-enrolled-sample':
+            require_auth();
+            $sampleRows = [
+                ['username'],
+                ['student.officer']
+            ];
+            send_xlsx_download($sampleRows, 'add_students_sample.xlsx', 'Students');
             break;
 
         // =====================================================================
@@ -4568,7 +5355,14 @@ try {
             $skipped = [];
             $errors = [];
 
-            $uLookup = $mysqli->prepare("SELECT id, username, firstname, lastname FROM mdl_user WHERE deleted = 0 AND id > 2 AND LOWER(username) = LOWER(?) LIMIT 1");
+            $uLookup = $mysqli->prepare("SELECT id, username, firstname, lastname FROM mdl_user WHERE deleted = 0 AND LOWER(username) = LOWER(?) LIMIT 1");
+            $roleLookup = $mysqli->prepare("
+                SELECT r.shortname
+                FROM mdl_role_assignments ra
+                JOIN mdl_role r ON r.id = ra.roleid
+                WHERE ra.userid = ? AND r.shortname IN ('instituteadmin', 'courseadmin')
+                LIMIT 1
+            ");
             $enrolId = get_or_create_manual_enrol($mysqli, $courseId);
             $chkAlready = $mysqli->prepare("SELECT id FROM mdl_user_enrolments WHERE enrolid = ? AND userid = ? AND status = 0 LIMIT 1");
 
@@ -4593,6 +5387,19 @@ try {
                 }
 
                 $targetUid = (int)$uRow['id'];
+                if ($targetUid <= 2) {
+                    $errors[] = ['row' => $i + 1, 'username' => $uRow['username'], 'error' => "User '{$uRow['username']}' is a system/admin account and cannot be imported as a student."];
+                    continue;
+                }
+
+                $roleLookup->bind_param('i', $targetUid);
+                $roleLookup->execute();
+                $adminRoleRow = $roleLookup->get_result()->fetch_assoc();
+                if ($adminRoleRow) {
+                    $roleLabel = $adminRoleRow['shortname'] === 'instituteadmin' ? 'Institute Admin' : 'Course Admin';
+                    $errors[] = ['row' => $i + 1, 'username' => $uRow['username'], 'error' => "User '{$uRow['username']}' is an existing {$roleLabel} and cannot be imported as a student."];
+                    continue;
+                }
                 $chkAlready->bind_param('ii', $enrolId, $targetUid);
                 $chkAlready->execute();
                 $alreadyRow = $chkAlready->get_result()->fetch_assoc();
@@ -4605,6 +5412,7 @@ try {
                 }
             }
             $uLookup->close();
+            $roleLookup->close();
             $chkAlready->close();
 
             log_audit_event($mysqli, 'COURSE_ENROLLED_BULK', 'course', (string)$courseId, [
@@ -4635,7 +5443,7 @@ try {
                     count($assigned),
                     count($assigned) === 1 ? '' : 's',
                     count($skipped) > 0 ? sprintf(' (%d already enrolled/skipped)', count($skipped)) : '',
-                    count($errors) > 0 ? sprintf(' (%d not found)', count($errors)) : ''
+                    count($errors) > 0 ? sprintf(' (%d rejected)', count($errors)) : ''
                 ),
                 'data' => [
                     'assigned_count' => count($assigned),
@@ -4664,6 +5472,7 @@ try {
             $shortname = trim($body['shortname'] ?? '');
             $summary = trim($body['summary'] ?? '');
             $visible = isset($body['visible']) ? (int)$body['visible'] : 1;
+            $categoryId = isset($body['category_id']) ? (int)$body['category_id'] : 0;
             $courseAdminId = isset($body['course_admin_id']) ? (int)$body['course_admin_id'] : -1;
 
             if ($courseId < 2 || empty($fullname)) {
@@ -4698,6 +5507,19 @@ try {
             $stmt->execute();
             $stmt->close();
 
+            if ($categoryId > 0) {
+                $catStmt = $mysqli->prepare("SELECT id FROM mdl_course_categories WHERE id = ? LIMIT 1");
+                $catStmt->bind_param('i', $categoryId);
+                $catStmt->execute();
+                if ($catStmt->get_result()->fetch_assoc()) {
+                    $uCat = $mysqli->prepare("UPDATE mdl_course SET category = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ?");
+                    $uCat->bind_param('ii', $categoryId, $courseId);
+                    $uCat->execute();
+                    $uCat->close();
+                }
+                $catStmt->close();
+            }
+
             // Handle Course Admin Assignment if requested
             if ($courseAdminId >= 0) {
                 $ctxId = get_or_create_course_context($mysqli, $courseId);
@@ -4714,6 +5536,7 @@ try {
             log_audit_event($mysqli, 'COURSE_UPDATE', 'course', (string)$courseId, [
                 'fullname' => $fullname,
                 'shortname' => $shortname,
+                'category_id' => $categoryId,
                 'visible' => $visible,
                 'admin_id' => $courseAdminId
             ]);
@@ -4853,16 +5676,17 @@ try {
 
             // Determine if current user has upload capability for this course
             $canUpload = can_user_access_course($mysqli, $currentUser, $courseId, true);
+            ensure_course_ppts_timemodified($mysqli);
 
             $stmt = $mysqli->prepare("
                 SELECT p.id, p.course_id, p.title, p.original_filename, p.stored_filename,
-                       p.file_size, p.mime_type, p.slide_count, p.timecreated, p.uploaded_by,
+                       p.file_size, p.mime_type, p.slide_count, p.timecreated, p.timemodified, p.uploaded_by,
                        p.media_filename, p.media_stored_filename, p.media_file_size, p.media_mime_type, p.media_type,
                        u.username, u.firstname, u.lastname
                 FROM mdl_course_ppts p
                 LEFT JOIN mdl_user u ON u.id = p.uploaded_by
                 WHERE p.course_id = ?
-                ORDER BY p.timecreated DESC, p.id DESC
+                ORDER BY COALESCE(NULLIF(p.timemodified, 0), p.timecreated) DESC, p.id DESC
             ");
             $stmt->bind_param('i', $courseId);
             $stmt->execute();
@@ -4906,13 +5730,17 @@ try {
                 }
 
                 $tCreated = (int)$row['timecreated'];
-                $defaultFormatted = date('d M Y, H:i', $tCreated);
+                $tModRaw = (int)($row['timemodified'] ?? 0);
+                $tModified = $tModRaw > 0 ? $tModRaw : $tCreated;
+                $defaultFormatted = date('d M Y, H:i', $tModified);
+                $hasFile = (!empty($row['stored_filename']) && $row['stored_filename'] !== ($row['media_stored_filename'] ?? ''));
 
                 $ppts[] = [
                     'id' => (int)$row['id'],
                     'course_id' => (int)$row['course_id'],
                     'title' => $row['title'],
                     'original_filename' => $row['original_filename'],
+                    'has_file' => $hasFile,
                     'file_type' => strtoupper($ext),
                     'file_size' => (int)$row['file_size'],
                     'file_size_formatted' => format_bytes((int)$row['file_size']),
@@ -4927,9 +5755,10 @@ try {
                     'uploaded_by_id' => (int)$row['uploaded_by'],
                     'uploaded_by_name' => $uploaderName,
                     'timecreated' => $tCreated,
+                    'timemodified' => $tModified,
                     'timecreated_formatted' => $defaultFormatted,
-                    'timecreated_formatted_12h' => date('d M Y, h:i A', $tCreated),
-                    'timecreated_formatted_24h' => date('d M Y, H:i', $tCreated),
+                    'timecreated_formatted_12h' => date('d M Y, h:i A', $tModified),
+                    'timecreated_formatted_24h' => date('d M Y, H:i', $tModified),
                     'download_url' => '/api/course-ppts/' . $row['id'] . '/download'
                 ];
             }
@@ -5151,12 +5980,14 @@ try {
             }
             $title = mb_substr($title, 0, 255);
 
+            ensure_course_ppts_timemodified($mysqli);
+
             $stmt = $mysqli->prepare("
                 INSERT INTO mdl_course_ppts
                 (course_id, title, original_filename, stored_filename, storage_path, file_size, mime_type, slide_count,
                  media_filename, media_stored_filename, media_storage_path, media_file_size, media_mime_type, media_type,
-                 uploaded_by, timecreated)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UNIX_TIMESTAMP())
+                 uploaded_by, timecreated, timemodified)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
             ");
             $stmt->bind_param('issssisississsi',
                 $courseId,
@@ -5268,6 +6099,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
                 break;
             }
+            ensure_course_ppts_timemodified($mysqli);
 
             $courseId = (int)$ppt['course_id'];
             if (!can_user_access_course($mysqli, $currentUser, $courseId, true)) {
@@ -5445,9 +6277,13 @@ try {
             $currentUser = require_auth();
             $pptId = (int)($_GET['id'] ?? 0);
             $downloadType = strtolower(trim($_GET['type'] ?? 'ppt'));
+            if ($downloadType === 'file') {
+                $downloadType = 'ppt';
+            }
             if (!in_array($downloadType, ['ppt', 'video', 'all'], true)) {
                 $downloadType = 'ppt';
             }
+            $isInline = isset($_GET['inline']) && $_GET['inline'] == '1';
 
             if ($pptId < 1) {
                 http_response_code(400);
@@ -5466,6 +6302,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
                 break;
             }
+            ensure_course_ppts_timemodified($mysqli);
 
             $courseId = (int)$ppt['course_id'];
             if (!can_user_access_course($mysqli, $currentUser, $courseId, false)) {
@@ -5601,7 +6438,12 @@ try {
                 exit;
             }
 
-            // 3. Download PPT (default)
+            // 3. Download or View Attached File / PPT (default)
+            if (!empty($ppt['media_stored_filename']) && $ppt['stored_filename'] === $ppt['media_stored_filename']) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'No file is attached to this chapter.']);
+                break;
+            }
             $storedFilename = basename($ppt['stored_filename']);
             $fullPath = $storageDir . '/' . $storedFilename;
 
@@ -5609,13 +6451,13 @@ try {
             $realPath = realpath($fullPath);
             if (!$realPath || !str_starts_with($realPath, $storageDir) || !is_file($realPath)) {
                 http_response_code(404);
-                echo json_encode(['status' => 'error', 'message' => 'Presentation file missing from storage']);
+                echo json_encode(['status' => 'error', 'message' => 'Attached file missing from storage']);
                 break;
             }
 
             $safeFilename = preg_replace('/[^\w\.\-\s\(\)\[\]]/', '_', $ppt['original_filename']);
             if (empty($safeFilename)) {
-                $safeFilename = 'presentation_' . $ppt['id'] . '.' . pathinfo($storedFilename, PATHINFO_EXTENSION);
+                $safeFilename = 'attachment_' . $ppt['id'] . '.' . pathinfo($storedFilename, PATHINFO_EXTENSION);
             }
 
             $mimeType = !empty($ppt['mime_type']) ? $ppt['mime_type'] : 'application/octet-stream';
@@ -5628,14 +6470,21 @@ try {
                 ob_end_clean();
             }
 
+            $safeInlineMimes = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'text/csv'];
+            $canServeInline = $isInline && in_array(strtolower($mimeType), $safeInlineMimes, true);
+            $disposition = $canServeInline ? 'inline' : 'attachment';
+
             header('Content-Description: File Transfer', true);
             header('Content-Type: ' . $mimeType, true);
-            header('Content-Disposition: attachment; filename="' . $safeFilename . '"; filename*="UTF-8\'\'' . rawurlencode($safeFilename) . '"', true);
+            header('Content-Disposition: ' . $disposition . '; filename="' . $safeFilename . '"; filename*="UTF-8\'\'' . rawurlencode($safeFilename) . '"', true);
             header('Content-Length: ' . $fileSize, true);
             header('Content-Transfer-Encoding: binary', true);
             header('Cache-Control: private, must-revalidate, max-age=0', true);
             header('Pragma: public', true);
             header('X-Content-Type-Options: nosniff', true);
+            if ($canServeInline) {
+                header('X-Frame-Options: SAMEORIGIN', true);
+            }
 
             log_audit_event($mysqli, 'PPT_DOWNLOAD', 'presentation', (string)$pptId, [
                 'course_id' => $courseId,
@@ -5676,6 +6525,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
                 break;
             }
+            ensure_course_ppts_timemodified($mysqli);
 
             $courseId = (int)$ppt['course_id'];
             if (!can_user_access_course($mysqli, $currentUser, $courseId, false)) {
@@ -5766,6 +6616,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
                 break;
             }
+            ensure_course_ppts_timemodified($mysqli);
 
             $courseId = (int)$ppt['course_id'];
             if (!can_user_access_course($mysqli, $currentUser, $courseId, true)) {

@@ -113,7 +113,7 @@ function toggleTheme(e) {
     _themeToggling = true;
     setTimeout(() => { _themeToggling = false; }, 200);
 
-    const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
     const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
     localStorage.setItem('dronacharya_theme', newTheme);
     localStorage.setItem('ekalavya_theme', newTheme);
@@ -122,7 +122,7 @@ function toggleTheme(e) {
 window.toggleTheme = toggleTheme;
 
 function initTheme() {
-    const savedTheme = localStorage.getItem('dronacharya_theme') || localStorage.getItem('ekalavya_theme') || 'dark';
+    const savedTheme = localStorage.getItem('dronacharya_theme') || localStorage.getItem('ekalavya_theme') || 'light';
     applyTheme(savedTheme);
 
     const themeBtn = document.getElementById('theme-toggle-btn');
@@ -313,14 +313,23 @@ function initPortal() {
     setupVideoPlayerEvents();
     loadDashboardData();
     loadCourses();
+    loadAcademicYears();
     initCommandersSlider();
 
     const phoneInput = document.getElementById('user-form-phone');
     if (phoneInput && !phoneInput.dataset.bound) {
         phoneInput.dataset.bound = 'true';
+        phoneInput.addEventListener('input', (e) => {
+            const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 10);
+            if (e.target.value !== digitsOnly) {
+                e.target.value = digitsOnly;
+            }
+        });
         phoneInput.addEventListener('blur', () => {
-            if (phoneInput.value.trim()) {
-                phoneInput.value = formatMobileNumber(phoneInput.value.trim());
+            const val = phoneInput.value.trim();
+            if (val) {
+                const cleaned = formatMobileNumber(val);
+                phoneInput.value = (cleaned && cleaned !== '-') ? cleaned : '';
             }
         });
     }
@@ -393,6 +402,15 @@ document.addEventListener('click', (e) => {
 function applyRoleUI() {
     const canEdit = currentUser.can_edit;
     const isInstAdmin = currentUser.role === 'instituteadmin';
+    const isStudent = currentUser.role === 'student';
+
+    // Hide Course Setup section from Student Officer accounts
+    const courseSetupBtn = document.getElementById('menu-item-course-setup');
+    if (courseSetupBtn) courseSetupBtn.style.display = isStudent ? 'none' : '';
+    const setupSection = document.getElementById('menu-section-setup');
+    if (setupSection) setupSection.style.display = isStudent ? 'none' : '';
+    const setupDivider = document.getElementById('menu-divider-setup');
+    if (setupDivider) setupDivider.style.display = isStudent ? 'none' : '';
 
     // Show user management tabs, Wi-Fi Air-Gap Security menu item, and commander portrait upload exclusively for institute admin
     if (isInstAdmin) {
@@ -529,12 +547,16 @@ function updateBreadcrumb(tabId) {
 // FILTERS
 // ============================================================
 let currentCoursesViewMode = localStorage.getItem('courses_view_mode') || 'grid';
+let appliedCoursesFilter = 'all';
 
 function setupFilters() {
     const courseSelect = document.getElementById('courses-filter-select');
     if (courseSelect) {
-        courseSelect.addEventListener('change', () => {
-            applyCourseSelectFilter();
+        courseSelect.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                applyCourseSelectFilter();
+            }
         });
     }
     initCoursesViewMode();
@@ -577,16 +599,15 @@ function setCoursesViewMode(mode, triggerRender = true) {
     }
 
     if (triggerRender) {
-        const filterSel = document.getElementById('courses-filter-select');
-        const currentFilter = filterSel ? filterSel.value : 'all';
-        renderCourses(currentFilter);
+        renderCourses(appliedCoursesFilter || 'all');
     }
 }
 
 function applyCourseSelectFilter() {
     const sel = document.getElementById('courses-filter-select');
     if (!sel) return;
-    const val = sel.value;
+    const val = sel.value || 'all';
+    appliedCoursesFilter = val;
     coursesCurrentPage = 1;
     renderCourses(val);
     const rmBtn = document.getElementById('btn-remove-course-filters');
@@ -594,12 +615,14 @@ function applyCourseSelectFilter() {
         rmBtn.style.display = (val !== 'all') ? 'inline-block' : 'none';
     }
 }
+window.applyCourseSelectFilter = applyCourseSelectFilter;
 
 function resetCourseSelectFilter() {
     const sel = document.getElementById('courses-filter-select');
     if (sel) {
         sel.value = 'all';
     }
+    appliedCoursesFilter = 'all';
     coursesCurrentPage = 1;
     renderCourses('all');
     const rmBtn = document.getElementById('btn-remove-course-filters');
@@ -607,6 +630,7 @@ function resetCourseSelectFilter() {
         rmBtn.style.display = 'none';
     }
 }
+window.resetCourseSelectFilter = resetCourseSelectFilter;
 
 // ============================================================
 // DASHBOARD DATA
@@ -664,49 +688,60 @@ function populateCategoryDropdowns() {
     const filterSelect = document.getElementById('courses-filter-select');
     if (filterSelect) {
         const currentVal = filterSelect.value || 'all';
+        const isRestrictedRole = currentUser && (currentUser.role === 'student' || currentUser.role === 'courseadmin');
+        let assignedCatIds = null;
+        if (isRestrictedRole) {
+            const userAssignedIds = (currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
+                ? currentUser.assigned_courses.map(Number)
+                : (currentUser.role === 'student' ? (currentUser.enrolled_courses || []).map(c => Number(c.id)) : []);
+            const visibleCourseList = (courses || []).filter(c => {
+                if (currentUser.role === 'student' && Number(c.visible) === 0) return false;
+                return userAssignedIds.includes(Number(c.id)) || Boolean(c.can_edit);
+            });
+            assignedCatIds = new Set(
+                visibleCourseList
+                    .map(c => String(c.category_id || c.category || ''))
+                    .filter(Boolean)
+            );
+        }
+
         let html = '<option value="all">All Courses</option>';
         courseCategories.forEach(cat => {
             if (cat.id == 1 && cat.name === 'Category 1') return;
-            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
-
-            let val = String(cat.id);
-            if ((cat.idnumber || '').includes('MED') || cat.name.toLowerCase().includes('medical')) val = 'med';
-            else if ((cat.idnumber || '').includes('NUR') || cat.name.toLowerCase().includes('nursing')) val = 'nur';
-            else if ((cat.idnumber || '').includes('NT') || cat.name.toLowerCase().includes('non-technical')) val = 'nt';
-
-            html += `<option value="${val}">${esc(cat.name)}</option>`;
+            if (cat.id == 2 && (cat.name || '').includes('AMC Centre')) return;
+            if (assignedCatIds !== null && !assignedCatIds.has(String(cat.id))) return;
+            html += `<option value="${esc(String(cat.id))}">${esc(cat.name)}</option>`;
         });
         filterSelect.innerHTML = html;
-        if (filterSelect.querySelector(`option[value="${currentVal}"]`)) {
+        if (filterSelect.querySelector(`option[value="${CSS.escape ? CSS.escape(currentVal) : currentVal}"]`)) {
             filterSelect.value = currentVal;
         } else {
             filterSelect.value = 'all';
+            appliedCoursesFilter = 'all';
         }
     }
 
-    // 2. Update Add Course Modal Category Select (#add-course-category)
-    const addCatSelect = document.getElementById('add-course-category');
-    if (addCatSelect) {
-        let html = '';
-        courseCategories.forEach(cat => {
-            if (cat.id == 1 && cat.name === 'Category 1') return;
-            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
-            html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
-        });
-        if (html) addCatSelect.innerHTML = html;
-    }
-
-    // 3. Update Edit Course Modal Category Select (#edit-course-category)
-    const editCatSelect = document.getElementById('edit-course-category');
-    if (editCatSelect) {
-        let html = '';
-        courseCategories.forEach(cat => {
-            if (cat.id == 1 && cat.name === 'Category 1') return;
-            if (cat.id == 2 && cat.name.includes('AMC Centre')) return;
-            html += `<option value="${cat.id}">${esc(cat.name)}</option>`;
-        });
-        if (html) editCatSelect.innerHTML = html;
-    }
+    // 2 & 3. Update Add & Edit Course Modal Category Selects (#add-course-category, #edit-course-category)
+    const courseCatOptions = [];
+    courseCategories.forEach(cat => {
+        if (cat.id == 1 && cat.name === 'Category 1') return;
+        if (cat.id == 2 && (cat.name || '').includes('AMC Centre')) return;
+        courseCatOptions.push(`<option value="${cat.id}">${esc(cat.name)}</option>`);
+    });
+    const catHtml = courseCatOptions.join('');
+    ['add-course-category', 'edit-course-category'].forEach(selId => {
+        const sel = document.getElementById(selId);
+        if (!sel) return;
+        const prevVal = sel.value;
+        if (catHtml) {
+            sel.innerHTML = catHtml;
+            if (prevVal && sel.querySelector(`option[value="${CSS.escape ? CSS.escape(prevVal) : prevVal}"]`)) {
+                sel.value = prevVal;
+            } else if (sel.options.length > 0) {
+                sel.selectedIndex = 0;
+            }
+        }
+    });
 
     // 4. Update Manage Category list inside Add Course Category modal
     renderManageCategoriesList();
@@ -853,6 +888,223 @@ async function submitAddCategory() {
     }
 }
 
+// ============================================================
+// ACADEMIC YEARS (Account Settings & User Management)
+// ============================================================
+let academicYears = [];
+
+async function loadAcademicYears() {
+    try {
+        const res = await fetch('/api/academic-years');
+        const data = await res.json();
+        if (data.status === 'success' && Array.isArray(data.data)) {
+            academicYears = data.data;
+            populateAcademicYearDropdowns();
+        }
+    } catch (e) {
+        console.warn('Failed to load academic years:', e);
+    }
+}
+
+function getAllKnownAcademicYearNames() {
+    const seen = new Set();
+    const names = [];
+    (academicYears || []).forEach(ay => {
+        const n = String(ay.name || '').trim();
+        if (n && !seen.has(n.toLowerCase())) {
+            seen.add(n.toLowerCase());
+            names.push(n);
+        }
+    });
+    (allUsers || []).forEach(u => {
+        const n = String(u.academic_year || '').trim();
+        if (n && !seen.has(n.toLowerCase())) {
+            seen.add(n.toLowerCase());
+            names.push(n);
+        }
+    });
+    return names.sort((a, b) => a.localeCompare(b));
+}
+
+function populateAcademicYearDropdowns() {
+    const names = getAllKnownAcademicYearNames();
+
+    const ayOptionsContainer = document.getElementById('users-filter-ay-options');
+    if (ayOptionsContainer) {
+        const checkedVals = new Set(
+            Array.from(ayOptionsContainer.querySelectorAll('.users-filter-chk-ay:checked')).map(cb => cb.value)
+        );
+        usersFilterAcademicYears.forEach(yr => checkedVals.add(yr));
+
+        if (names.length === 0) {
+            ayOptionsContainer.innerHTML = '<div style="padding: 0.35rem 0.9rem; font-size: 0.8rem; color: var(--text-muted);">No academic years</div>';
+        } else {
+            ayOptionsContainer.innerHTML = names.map(yr => {
+                const isChecked = (checkedVals.has(yr) || usersFilterAcademicYears.has(yr.toLowerCase())) ? 'checked' : '';
+                return `
+                    <label class="multi-filter-option">
+                        <input type="checkbox" class="users-filter-chk-ay" value="${esc(yr)}" ${isChecked} onchange="onUsersFilterCheckboxChange()">
+                        <span>${esc(yr)}</span>
+                    </label>
+                `;
+            }).join('');
+        }
+        if (typeof updateUsersUnifiedFilterLabel === 'function') {
+            updateUsersUnifiedFilterLabel();
+        }
+    }
+
+    const formSel = document.getElementById('user-form-academic-year');
+    if (formSel) {
+        const prevVal = formSel.value || '';
+        let html = '<option value="">Select Academic Year...</option>';
+        names.forEach(yr => {
+            html += `<option value="${esc(yr)}">${esc(yr)}</option>`;
+        });
+        formSel.innerHTML = html;
+        if (prevVal && Array.from(formSel.options).some(opt => opt.value === prevVal)) {
+            formSel.value = prevVal;
+        }
+    }
+
+    renderManageAcademicYearsList();
+}
+
+function renderManageAcademicYearsList() {
+    const listEl = document.getElementById('manage-academic-years-list');
+    if (!listEl) return;
+
+    const list = academicYears || [];
+    if (list.length === 0) {
+        listEl.innerHTML = '<div style="padding: 0.65rem 0.25rem; font-size: 0.82rem; color: var(--text-muted); text-align: center;">No academic years available</div>';
+        return;
+    }
+
+    listEl.innerHTML = list.map(ay => {
+        const aid = parseInt(ay.id, 10);
+        const count = parseInt(ay.user_count || 0, 10);
+        const safeName = escJs(ay.name || '');
+        const hasUsers = count > 0;
+        const delStyle = hasUsers
+            ? 'width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.06); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 6px; cursor: not-allowed; opacity: 0.45; flex: 0 0 auto;'
+            : 'width: 30px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; cursor: pointer; flex: 0 0 auto;';
+        const delTitle = hasUsers
+            ? `Cannot delete (${count} user${count === 1 ? '' : 's'} assigned)`
+            : 'Delete Academic Year';
+        return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border-subtle);">
+                <div style="display: flex; align-items: center; gap: 0.5rem; min-width: 0;">
+                    <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(ay.name)}</span>
+                    <span style="font-size: 0.72rem; color: var(--text-muted); white-space: nowrap;">(${count} ${count === 1 ? 'user' : 'users'})</span>
+                </div>
+                <button type="button" onclick="confirmDeleteAcademicYear(${aid}, '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(ay.name)}" style="${delStyle}">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                </button>
+            </div>
+        `;
+    }).join('');
+}
+
+function confirmDeleteAcademicYear(ayId, ayName, userCount) {
+    if (parseInt(userCount || 0, 10) > 0) {
+        showToast(`Cannot delete "${ayName}" because ${userCount} user(s) are assigned to it.`, 'warning');
+        return;
+    }
+    const idEl = document.getElementById('delete-academic-year-id');
+    const dispEl = document.getElementById('delete-academic-year-name-display');
+    if (idEl) idEl.value = String(ayId);
+    if (dispEl) dispEl.textContent = `"${ayName}"`;
+    const confirmModal = document.getElementById('modal-delete-academic-year-confirm');
+    if (confirmModal) confirmModal.classList.add('visible');
+}
+window.confirmDeleteAcademicYear = confirmDeleteAcademicYear;
+
+async function submitDeleteAcademicYear() {
+    const ayId = parseInt(document.getElementById('delete-academic-year-id')?.value || '0', 10);
+    if (!ayId) return;
+
+    const btn = document.getElementById('btn-confirm-delete-academic-year');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Deleting...';
+    }
+    try {
+        const res = await fetch('/api/academic-years/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ academic_year_id: ayId })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(data.message || 'Academic Year deleted successfully', 'success');
+            closeModal('modal-delete-academic-year-confirm');
+            await loadAcademicYears();
+        } else {
+            showToast(data.message || 'Failed to delete Academic Year', 'error');
+        }
+    } catch (err) {
+        showToast('Network error while deleting Academic Year', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Delete</span>';
+        }
+    }
+}
+window.submitDeleteAcademicYear = submitDeleteAcademicYear;
+
+async function openAddAcademicYearModal() {
+    const nameInput = document.getElementById('add-academic-year-name');
+    if (nameInput) nameInput.value = '';
+    await loadAcademicYears();
+    const modal = document.getElementById('modal-add-academic-year');
+    if (modal) modal.classList.add('visible');
+    setTimeout(() => { if (nameInput) nameInput.focus(); }, 100);
+}
+window.openAddAcademicYearModal = openAddAcademicYearModal;
+
+async function submitAddAcademicYear() {
+    const nameInput = document.getElementById('add-academic-year-name');
+    const submitBtn = document.getElementById('btn-submit-add-academic-year');
+    const name = nameInput ? nameInput.value.trim() : '';
+
+    if (!name) {
+        showToast('Please enter an Academic Year', 'error');
+        if (nameInput) nameInput.focus();
+        return;
+    }
+
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Creating...';
+    }
+
+    try {
+        const res = await fetch('/api/academic-years/create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(`Academic Year "${name}" created successfully`, 'success');
+            if (nameInput) nameInput.value = '';
+            closeModal('modal-add-academic-year');
+            await loadAcademicYears();
+        } else {
+            showToast(data.message || 'Failed to create Academic Year', 'error');
+        }
+    } catch (err) {
+        showToast('Network error while creating Academic Year', 'error');
+    } finally {
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Create Academic Year';
+        }
+    }
+}
+window.submitAddAcademicYear = submitAddAcademicYear;
+
 async function loadCourses() {
     try {
         await loadCategories();
@@ -860,9 +1112,9 @@ async function loadCourses() {
         const data = await res.json();
         if (data.status === 'success') {
             courses = data.data;
+            populateCategoryDropdowns();
             renderDashboardMockupGrid();
-            const filterSel = document.getElementById('courses-filter-select');
-            renderCourses(filterSel ? filterSel.value : 'all');
+            renderCourses(appliedCoursesFilter || 'all');
         }
     } catch (e) {
         console.warn('Failed to load courses:', e);
@@ -896,7 +1148,10 @@ function renderDashboardMockupGrid() {
         : null;
 
     const displayCourses = userAssignedIds
-        ? courses.filter(c => userAssignedIds.includes(Number(c.id)))
+        ? courses.filter(c => {
+            if (isStudent && Number(c.visible) === 0) return false;
+            return userAssignedIds.includes(Number(c.id)) || Boolean(c.can_edit);
+        })
         : courses;
 
     if (countEl) {
@@ -992,10 +1247,12 @@ function renderDashboardMockupGrid() {
                 </div>
             </div>
 
+            ${(currentUser && (currentUser.role === 'instituteadmin' || currentUser.role === 'courseadmin')) ? `
             <button type="button" class="btn-mockup-console cadre-${cadre}" onclick="openCourseEnrolledModal(${c.id})">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                 <span>Enrolled</span>
             </button>
+            ` : ''}
         `;
         grid.appendChild(card);
     });
@@ -1016,7 +1273,9 @@ function renderDashboardMockupGrid() {
 
 let activeEnrolledCourseId = 0;
 let activeEnrolledCourseDisplayTitle = '';
+let activeEnrolledCourseShortname = '';
 let activeEnrolledCourseCanEdit = false;
+let activeEnrolledList = [];
 let activeEnrolledAvailableStudents = [];
 let selectedCourseStudentFile = null;
 
@@ -1031,6 +1290,7 @@ async function openCourseEnrolledModal(courseId) {
     activeEnrolledCourseId = parseInt(courseId, 10);
     const course = courses.find(c => parseInt(c.id, 10) === activeEnrolledCourseId);
     activeEnrolledCourseCanEdit = !!(course && course.can_edit) || (currentUser && currentUser.role === 'instituteadmin');
+    activeEnrolledCourseShortname = (course && course.shortname) ? course.shortname : `course_${activeEnrolledCourseId}`;
     activeEnrolledCourseDisplayTitle = course
         ? ((course.shortname && !course.fullname.toLowerCase().startsWith(course.shortname.toLowerCase()))
             ? `${course.shortname} - ${course.fullname}`
@@ -1070,6 +1330,7 @@ async function refreshCourseEnrolledModal() {
             return;
         }
         const list = Array.isArray(json.data) ? json.data : [];
+        activeEnrolledList = list;
         activeEnrolledAvailableStudents = Array.isArray(json.available_students) ? json.available_students : [];
 
         if (list.length === 0) {
@@ -1102,10 +1363,99 @@ async function refreshCourseEnrolledModal() {
     }
 }
 
+function filterCourseAddStudents(query = '') {
+    const selectEl = document.getElementById('course-add-student-select');
+    const resultsEl = document.getElementById('course-add-student-search-results');
+    if (!selectEl) return;
+
+    const q = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+    const matches = tokens.length > 0
+        ? activeEnrolledAvailableStudents.filter(s => {
+            const uname = String(s.username || '').trim().toLowerCase();
+            const fullName = `${s.firstname || ''} ${s.lastname || ''}`.trim().toLowerCase().replace(/\s+/g, ' ');
+            const email = String(s.email || '').trim().toLowerCase();
+            const haystack = `${uname} ${fullName} ${email}`;
+            return tokens.every(tok => haystack.includes(tok));
+        })
+        : activeEnrolledAvailableStudents;
+
+    if (matches.length === 0) {
+        selectEl.innerHTML = '<option value="">-- No matching student found --</option>';
+        selectEl.value = '';
+        if (resultsEl) {
+            if (q) {
+                resultsEl.style.display = 'block';
+                resultsEl.innerHTML = '<div style="padding: 0.55rem 0.75rem; font-size: 0.8rem; color: var(--text-muted);">No matching students found.</div>';
+            } else {
+                resultsEl.style.display = 'none';
+                resultsEl.innerHTML = '';
+            }
+        }
+        return;
+    }
+
+    let optionsHtml = q
+        ? `<option value="">-- ${matches.length} matching student${matches.length === 1 ? '' : 's'} --</option>`
+        : '<option value="">-- Select Student --</option>';
+    matches.forEach(s => {
+        const name = `${s.firstname || ''} ${s.lastname || ''}`.trim();
+        optionsHtml += `<option value="${s.id}">${esc(s.username)} — ${esc(name)}</option>`;
+    });
+    selectEl.innerHTML = optionsHtml;
+
+    const exactMatch = q ? matches.find(s => String(s.username || '').toLowerCase() === q) : null;
+    if (exactMatch) {
+        selectEl.value = String(exactMatch.id);
+    } else if (q && matches.length === 1) {
+        selectEl.value = String(matches[0].id);
+    } else {
+        selectEl.value = '';
+    }
+
+    if (resultsEl) {
+        if (q) {
+            resultsEl.style.display = 'block';
+            resultsEl.innerHTML = matches.map(s => {
+                const name = `${s.firstname || ''} ${s.lastname || ''}`.trim();
+                const isSelected = String(selectEl.value) === String(s.id);
+                return `<button type="button" onclick="selectCourseAddStudentMatch(${s.id})" style="width: 100%; text-align: left; padding: 0.5rem 0.75rem; border: none; border-bottom: 1px solid var(--border-subtle); background: ${isSelected ? 'rgba(139, 30, 47, 0.14)' : 'transparent'}; color: var(--text-main); font-size: 0.82rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                    <span><strong>${esc(s.username)}</strong> — ${esc(name)}</span>
+                </button>`;
+            }).join('');
+        } else {
+            resultsEl.style.display = 'none';
+            resultsEl.innerHTML = '';
+        }
+    }
+}
+window.filterCourseAddStudents = filterCourseAddStudents;
+
+function selectCourseAddStudentMatch(userId) {
+    const selectEl = document.getElementById('course-add-student-select');
+    const resultsEl = document.getElementById('course-add-student-search-results');
+    if (selectEl) {
+        selectEl.value = String(userId);
+    }
+    if (resultsEl) {
+        resultsEl.style.display = 'none';
+    }
+}
+window.selectCourseAddStudentMatch = selectCourseAddStudentMatch;
+
+function handleCourseAddStudentSelectChange(selectEl) {
+    const resultsEl = document.getElementById('course-add-student-search-results');
+    if (resultsEl && selectEl && selectEl.value) {
+        resultsEl.style.display = 'none';
+    }
+}
+window.handleCourseAddStudentSelectChange = handleCourseAddStudentSelectChange;
+
 function openAddCourseStudentModal() {
     if (!activeEnrolledCourseId) return;
     const modal = document.getElementById('modal-add-course-student');
     const courseNameEl = document.getElementById('add-course-student-course-name');
+    const searchEl = document.getElementById('course-add-student-search');
     const selectEl = document.getElementById('course-add-student-select');
     const statusBox = document.getElementById('course-add-student-status');
     if (!modal || !selectEl) return;
@@ -1114,13 +1464,8 @@ function openAddCourseStudentModal() {
         courseNameEl.textContent = `Target Course: ${activeEnrolledCourseDisplayTitle}`;
     }
 
-    let optionsHtml = '<option value="">-- Select Student --</option>';
-    activeEnrolledAvailableStudents.forEach(s => {
-        const name = `${s.firstname || ''} ${s.lastname || ''}`.trim();
-        optionsHtml += `<option value="${s.id}">${esc(name)} (${esc(s.username)})</option>`;
-    });
-    selectEl.innerHTML = optionsHtml;
-    selectEl.value = '';
+    if (searchEl) searchEl.value = '';
+    filterCourseAddStudents('');
 
     clearCourseStudentFile();
     if (statusBox) {
@@ -1161,19 +1506,55 @@ function clearCourseStudentFile() {
 }
 window.clearCourseStudentFile = clearCourseStudentFile;
 
-function downloadSampleCourseStudentsCsv() {
-    const csv = "username\nstudent.officer\n";
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'course_students_usernames.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+async function triggerXlsxDownload(url, fallbackFilename) {
+    try {
+        const res = await fetch(url);
+        if (!res.ok) {
+            let msg = 'Failed to download Excel file';
+            try {
+                const err = await res.json();
+                if (err && err.message) msg = err.message;
+            } catch (_) {}
+            showToast(msg, 'error');
+            return;
+        }
+        const blob = await res.blob();
+        const disp = res.headers.get('Content-Disposition') || '';
+        const m = disp.match(/filename="?([^"]+)"?/i);
+        const filename = (m && m[1]) ? m[1] : fallbackFilename;
+
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(blobUrl);
+    } catch (e) {
+        showToast('Network error while downloading Excel file', 'error');
+    }
 }
-window.downloadSampleCourseStudentsCsv = downloadSampleCourseStudentsCsv;
+
+async function downloadEnrolledStudentsExcel() {
+    if (!activeEnrolledCourseId) return;
+    if (!activeEnrolledList || activeEnrolledList.length === 0) {
+        showToast('No enrolled students to export', 'warning');
+        return;
+    }
+    const safeCode = String(activeEnrolledCourseShortname || 'course').replace(/[^A-Za-z0-9_\-]/g, '_');
+    await triggerXlsxDownload(
+        `/api/course-enrolled-export?course_id=${encodeURIComponent(activeEnrolledCourseId)}`,
+        `enrolled_students_${safeCode}.xlsx`
+    );
+}
+window.downloadEnrolledStudentsExcel = downloadEnrolledStudentsExcel;
+
+async function downloadSampleCourseStudentsExcel() {
+    await triggerXlsxDownload('/api/course-enrolled-sample', 'add_students_sample.xlsx');
+}
+window.downloadSampleCourseStudentsExcel = downloadSampleCourseStudentsExcel;
+window.downloadSampleCourseStudentsCsv = downloadSampleCourseStudentsExcel;
 
 async function submitAddCourseStudent() {
     const selectEl = document.getElementById('course-add-student-select');
@@ -1238,24 +1619,22 @@ async function submitAddCourseStudent() {
                 messages.push(data.message || 'File import completed');
                 const errs = data.data && Array.isArray(data.data.errors) ? data.data.errors : [];
                 if (errs.length > 0 && statusBox) {
+                    statusBox.className = 'bulk-status-box is-error';
                     statusBox.style.display = 'block';
-                    statusBox.style.background = 'rgba(245, 158, 11, 0.14)';
-                    statusBox.style.border = '1px solid rgba(245, 158, 11, 0.35)';
-                    statusBox.style.color = 'var(--text-main)';
                     statusBox.innerHTML = `<div style="font-weight:700; margin-bottom:0.25rem;">${esc(data.message)}</div>` +
-                        errs.map(e => `<div style="font-size:0.78rem; color:#f87171;">• Row ${esc(e.row)}: ${esc(e.error)}</div>`).join('');
-                    hasFatalError = true; // Keep popup open so admin can review skipped/not-found rows
+                        errs.map(e => `<div style="font-size:0.78rem;">• Row ${esc(e.row)}: ${esc(e.error)}</div>`).join('');
+                    hasFatalError = true; // Keep popup open so admin can review rejected/not-found rows
                 }
             } else {
                 hasFatalError = true;
+                const errs = data.data && Array.isArray(data.data.errors) ? data.data.errors : [];
                 if (statusBox) {
+                    statusBox.className = 'bulk-status-box is-error';
                     statusBox.style.display = 'block';
-                    statusBox.style.background = 'rgba(239, 68, 68, 0.14)';
-                    statusBox.style.border = '1px solid rgba(239, 68, 68, 0.35)';
-                    statusBox.style.color = '#f87171';
-                    statusBox.textContent = data.message || 'Bulk import failed';
+                    statusBox.innerHTML = `<div style="font-weight:700; margin-bottom:${errs.length ? '0.25rem' : '0'};">${esc(data.message || 'Bulk import failed')}</div>` +
+                        errs.map(e => `<div style="font-size:0.78rem;">• Row ${esc(e.row)}: ${esc(e.error)}</div>`).join('');
                 }
-                messages.push(data.message || 'Bulk import failed');
+                messages.push(errs.length > 0 ? errs[0].error : (data.message || 'Bulk import failed'));
             }
         }
 
@@ -1340,8 +1719,7 @@ const coursesPageSize = 20;
 
 function changeCoursesPage(newPage) {
     coursesCurrentPage = newPage;
-    const filterSel = document.getElementById('courses-filter-select');
-    renderCourses(filterSel ? filterSel.value : 'all');
+    renderCourses(appliedCoursesFilter || 'all');
 }
 window.changeCoursesPage = changeCoursesPage;
 
@@ -1352,14 +1730,18 @@ function renderCourses(filter) {
     grid.innerHTML = '';
 
     const isStudent = currentUser && currentUser.role === 'student';
-    const userAssignedIds = isStudent
+    const isCourseAdmin = currentUser && currentUser.role === 'courseadmin';
+    const userAssignedIds = (isStudent || isCourseAdmin)
         ? ((currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
             ? currentUser.assigned_courses.map(Number)
-            : (currentUser.enrolled_courses || []).map(c => Number(c.id)))
+            : (isStudent ? (currentUser.enrolled_courses || []).map(c => Number(c.id)) : []))
         : null;
 
     const filtered = courses.filter(c => {
-        if (userAssignedIds && !userAssignedIds.includes(Number(c.id))) {
+        if (isStudent && Number(c.visible) === 0) {
+            return false;
+        }
+        if (userAssignedIds && !userAssignedIds.includes(Number(c.id)) && !c.can_edit) {
             return false;
         }
         if (filter === 'all') return true;
@@ -1417,6 +1799,10 @@ function renderCourses(filter) {
         const courseDisplayTitle = (c.shortname && !c.fullname.toLowerCase().startsWith(c.shortname.toLowerCase()))
             ? `${c.shortname} - ${c.fullname}`
             : c.fullname;
+        const courseSummary = (c.summary || '').trim();
+        const summaryMetaHtml = courseSummary
+            ? `<div class="course-meta"${currentCoursesViewMode === 'list' ? ' style="margin-bottom: 0;"' : ''}><span>${esc(courseSummary)}</span></div>`
+            : '';
 
         // Active (Green) or Deactive (Red) status indicator
         const isActive = (c.visible === undefined || parseInt(c.visible) === 1);
@@ -1431,10 +1817,8 @@ function renderCourses(filter) {
                     <div class="course-header" style="justify-content: flex-start; margin-bottom: 0.2rem;">
                         <span class="course-category-tag" style="margin-left: 0;">${esc(c.category_name || '')}</span>
                     </div>
-                    <h3 class="course-title" style="margin-bottom: 0.25rem;">${esc(courseDisplayTitle)}</h3>
-                    <div class="course-meta" style="margin-bottom: 0;">
-                        <span>${esc(c.summary || 'Officer training course')}</span>
-                    </div>
+                    <h3 class="course-title" style="margin-bottom: ${courseSummary ? '0.25rem' : '0'};">${esc(courseDisplayTitle)}</h3>
+                    ${summaryMetaHtml}
                 </div>
                 <div class="course-progress-section" style="padding-top: 0; margin-top: 0; border-top: none;">
                     <div class="card-actions">
@@ -1456,9 +1840,7 @@ function renderCourses(filter) {
                     <span class="course-category-tag">${esc(c.category_name || '')}</span>
                 </div>
                 <h3 class="course-title">${esc(courseDisplayTitle)}</h3>
-                <div class="course-meta">
-                    <span>${esc(c.summary || 'Officer training course')}</span>
-                </div>
+                ${summaryMetaHtml}
                 <div class="course-progress-section">
                     <div class="card-actions">
                         <button class="btn-card primary" onclick="openClassroom(${c.id})" title="${openBtnLabel}">
@@ -1496,6 +1878,10 @@ function renderCourses(filter) {
 // ============================================================
 async function openClassroom(courseId) {
     activeCourseId = parseInt(courseId);
+    selectedChapterIds.clear();
+    classroomSortField = null;
+    classroomSortDir = 'asc';
+    classroomChaptersCurrentPage = 1;
     switchTab('classroom');
 
     // Hide video player so classroom starts cleanly in PPT list mode
@@ -1519,10 +1905,14 @@ async function openClassroom(courseId) {
 
     // Role-based upload button visibility for this specific course
     const canUpload = (currentUser && currentUser.role === 'instituteadmin') ||
-        (currentUser && currentUser.role === 'courseadmin' && (currentUser.assigned_courses || []).map(Number).includes(activeCourseId));
+        (currentUser && currentUser.role === 'courseadmin' && (
+            (currentUser.assigned_courses || []).map(Number).includes(activeCourseId) ||
+            Boolean(course && course.can_edit)
+        ));
 
     const addPptInline = document.getElementById('classroom-add-ppt-inline-wrapper');
-    if (addPptInline) addPptInline.style.display = canUpload ? 'block' : 'none';
+    if (addPptInline) addPptInline.style.display = canUpload ? 'flex' : 'none';
+    updateClassroomDeleteButtonState();
 
     // Load presentations and populate sidebar playlist for this specific course
     loadCoursePpts(activeCourseId);
@@ -1651,6 +2041,7 @@ function playPptVideo(pptId, pptTitle) {
 
     // Find the PPT object from loaded cache
     const ppt = currentLoadedPpts.find(p => parseInt(p.id) === activePlayingPptId);
+    renderTheaterAttachmentBar(ppt);
 
     // Reveal the video player theater section
     const theaterWrapper = document.getElementById('classroom-video-theater-wrapper');
@@ -1814,8 +2205,11 @@ function closeClassroomVideo() {
         (currentUser && currentUser.role === 'courseadmin' && (currentUser.assigned_courses || []).map(Number).includes(activeCourseId));
     const addPptInline = document.getElementById('classroom-add-ppt-inline-wrapper');
     if (addPptInline) {
-        addPptInline.style.display = canUpload ? 'block' : 'none';
+        addPptInline.style.display = canUpload ? 'flex' : 'none';
     }
+    const attBar = document.getElementById('classroom-theater-attachment-bar');
+    if (attBar) attBar.style.display = 'none';
+    updateClassroomDeleteButtonState();
 
     // Re-render PPT rows to clear playing highlight
     if (currentLoadedPpts && currentLoadedPpts.length > 0) {
@@ -2499,6 +2893,168 @@ async function loadCoursePpts(courseId) {
 
 let classroomChaptersCurrentPage = 1;
 const classroomChaptersPageSize = 20;
+let classroomSortField = null; // 'title' | 'modified' | null
+let classroomSortDir = 'asc';
+const selectedChapterIds = new Set();
+
+function renderTheaterAttachmentBar(ppt) {
+    const bar = document.getElementById('classroom-theater-attachment-bar');
+    const nameEl = document.getElementById('theater-attached-filename');
+    const metaEl = document.getElementById('theater-attached-meta');
+    const actionsEl = document.getElementById('theater-attached-actions');
+    const viewBtn = document.getElementById('btn-theater-view-file');
+    const downloadBtn = document.getElementById('btn-theater-download-file');
+    if (!bar || !nameEl || !metaEl || !actionsEl) return;
+
+    const hasFile = !!(
+        ppt &&
+        ppt.has_file !== false &&
+        ppt.has_file !== 0 &&
+        ppt.has_file !== '0' &&
+        ppt.original_filename &&
+        String(ppt.original_filename).trim() !== '' &&
+        ppt.original_filename !== '-'
+    );
+    bar.style.display = 'flex';
+    actionsEl.style.display = 'flex';
+    if (viewBtn) {
+        viewBtn.disabled = !hasFile;
+        viewBtn.setAttribute('aria-disabled', String(!hasFile));
+        viewBtn.classList.toggle('is-disabled', !hasFile);
+        viewBtn.title = hasFile ? 'View attached file' : 'No file attached to this chapter';
+    }
+    if (downloadBtn) {
+        const isStudent = !!(currentUser && currentUser.role === 'student');
+        downloadBtn.style.display = isStudent ? 'none' : 'inline-flex';
+        downloadBtn.disabled = !hasFile || isStudent;
+        downloadBtn.setAttribute('aria-disabled', String(!hasFile || isStudent));
+        downloadBtn.classList.toggle('is-disabled', !hasFile || isStudent);
+        downloadBtn.title = hasFile ? 'Download attached file' : 'No file attached to this chapter';
+    }
+
+    if (hasFile) {
+        nameEl.textContent = ppt.original_filename;
+        const typeLabel = ppt.file_type || 'FILE';
+        const sizeLabel = ppt.file_size_formatted || '';
+        metaEl.textContent = sizeLabel ? `${typeLabel} • ${sizeLabel}` : typeLabel;
+    } else {
+        nameEl.textContent = 'No file attached to this chapter';
+        metaEl.textContent = 'Only video/audio lecture is uploaded';
+    }
+}
+
+async function viewActiveChapterFile() {
+    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === parseInt(activePlayingPptId, 10));
+    if (!ppt || !ppt.original_filename || ppt.has_file === false) {
+        showToast('No attached file available to view', 'warning');
+        return;
+    }
+    const modal = document.getElementById('modal-chapter-file-viewer');
+    const nameEl = document.getElementById('chapter-file-viewer-name');
+    const bodyEl = document.getElementById('chapter-file-viewer-body');
+    if (!modal || !bodyEl) return;
+
+    if (nameEl) nameEl.textContent = ppt.original_filename;
+    const ext = ppt.original_filename.includes('.') ? ppt.original_filename.split('.').pop().toLowerCase() : '';
+    const inlineUrl = `/api/course-ppts/${ppt.id}/download?type=file&inline=1`;
+
+    if (ext === 'pdf') {
+        bodyEl.innerHTML = `<iframe src="${inlineUrl}" style="width: 100%; height: 65vh; border: none; border-radius: 8px; background: #fff;" title="${esc(ppt.original_filename)}"></iframe>`;
+    } else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+        bodyEl.innerHTML = `<img src="${inlineUrl}" alt="${esc(ppt.original_filename)}" style="max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 8px;">`;
+    } else if (['txt', 'csv', 'log', 'md', 'json'].includes(ext)) {
+        bodyEl.innerHTML = '<div style="padding: 1.5rem; color: var(--text-muted); font-size: 0.88rem;">Loading file preview...</div>';
+        modal.classList.add('visible');
+        try {
+            const res = await fetch(inlineUrl);
+            const text = await res.text();
+            bodyEl.innerHTML = `<pre style="width: 100%; margin: 0; padding: 1.25rem; font-size: 0.84rem; color: var(--text-main); white-space: pre-wrap; word-break: break-word; align-self: flex-start;">${esc(text)}</pre>`;
+        } catch (err) {
+            bodyEl.innerHTML = '<div style="margin: 1.5rem; padding: 0.65rem 1rem; background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; border-radius: 8px; font-weight: 600;">Failed to load file preview.</div>';
+        }
+        return;
+    } else {
+        bodyEl.innerHTML = `
+            <div style="text-align: center; padding: 2.5rem 1.5rem; max-width: 440px;">
+                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--gold-light); margin-bottom: 0.75rem;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.35rem; word-break: break-word;">${esc(ppt.original_filename)}</div>
+                <div style="font-size: 0.82rem; color: var(--text-muted);">
+                    ${esc(ppt.file_type || 'FILE')}${ppt.file_size_formatted ? ' • ' + esc(ppt.file_size_formatted) : ''}<br>
+                    Browser inline preview is not supported for this file format.
+                </div>
+            </div>
+        `;
+    }
+    modal.classList.add('visible');
+}
+window.viewActiveChapterFile = viewActiveChapterFile;
+
+function downloadActiveChapterFile(event) {
+    if (currentUser && currentUser.role === 'student') {
+        return;
+    }
+    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === parseInt(activePlayingPptId, 10));
+    if (!ppt || !ppt.original_filename || ppt.has_file === false) {
+        showToast('No attached file available to download', 'warning');
+        return;
+    }
+    downloadCourseAsset(ppt.id, 'file', event, true);
+}
+window.downloadActiveChapterFile = downloadActiveChapterFile;
+
+function toggleClassroomSort(field) {
+    if (classroomSortField === field) {
+        classroomSortDir = (classroomSortDir === 'asc') ? 'desc' : 'asc';
+    } else {
+        classroomSortField = field;
+        classroomSortDir = (field === 'modified') ? 'desc' : 'asc';
+    }
+    classroomChaptersCurrentPage = 1;
+    renderCoursePpts(currentLoadedPpts, currentLoadedCanUpload);
+}
+window.toggleClassroomSort = toggleClassroomSort;
+
+function updateClassroomDeleteButtonState() {
+    const btn = document.getElementById('btn-delete-selected-chapters');
+    if (!btn) return;
+    const count = selectedChapterIds.size;
+    const span = btn.querySelector('span');
+    if (span) {
+        span.textContent = count > 0 ? `Delete (${count})` : 'Delete';
+    }
+    btn.style.opacity = count > 0 ? '1' : '0.55';
+}
+
+function toggleChapterCheckbox(pptId, checked) {
+    const idNum = parseInt(pptId, 10);
+    if (checked) {
+        selectedChapterIds.add(idNum);
+    } else {
+        selectedChapterIds.delete(idNum);
+    }
+    const selectAll = document.getElementById('chapters-select-all');
+    const rowBoxes = Array.from(document.querySelectorAll('.chapter-row-checkbox'));
+    if (selectAll && rowBoxes.length > 0) {
+        selectAll.checked = rowBoxes.every(cb => cb.checked);
+    }
+    updateClassroomDeleteButtonState();
+}
+window.toggleChapterCheckbox = toggleChapterCheckbox;
+
+function toggleAllChapterCheckboxes(checked) {
+    const rowBoxes = document.querySelectorAll('.chapter-row-checkbox');
+    rowBoxes.forEach(cb => {
+        cb.checked = checked;
+        const idNum = parseInt(cb.value, 10);
+        if (checked) {
+            selectedChapterIds.add(idNum);
+        } else {
+            selectedChapterIds.delete(idNum);
+        }
+    });
+    updateClassroomDeleteButtonState();
+}
+window.toggleAllChapterCheckboxes = toggleAllChapterCheckboxes;
 
 function changeClassroomChapterPage(newPage) {
     classroomChaptersCurrentPage = newPage;
@@ -2582,6 +3138,13 @@ function renderCoursePpts(ppts, canUpload) {
     const container = document.getElementById('classroom-ppt-container');
     if (!container) return;
 
+    // Prune any stale IDs no longer in loaded chapters
+    const validIds = new Set(currentLoadedPpts.map(p => parseInt(p.id, 10)));
+    Array.from(selectedChapterIds).forEach(id => {
+        if (!validIds.has(id)) selectedChapterIds.delete(id);
+    });
+    updateClassroomDeleteButtonState();
+
     // If a video lecture is currently active, ensure the PPT library remains hidden below
     const pptCard = document.getElementById('classroom-ppt-card');
     if (pptCard) {
@@ -2596,7 +3159,7 @@ function renderCoursePpts(ppts, canUpload) {
                     No chapters have been added to this course yet.
                 </div>
                 <div style="font-size: 0.82rem; color: var(--text-muted); max-width: 440px; margin: 0 auto; line-height: 1.45;">
-                    ${canUpload ? 'Upload relevant PowerPoint training slide decks (.ppt / .pptx) for this course using the button below.' : 'Presentations and chapters published by instructors will appear here.'}
+                    ${canUpload ? 'Upload chapters with lecture videos and supporting files for this course using the Add button.' : 'Chapters and lectures published by instructors will appear here.'}
                 </div>
                 ${canUpload ? `
                     <div style="margin-top: 1rem;">
@@ -2611,38 +3174,76 @@ function renderCoursePpts(ppts, canUpload) {
         return;
     }
 
-    const totalChapters = ppts.length;
+    // Apply sorting across all loaded chapters before paginating
+    let sortedPpts = [...ppts];
+    if (classroomSortField === 'title') {
+        sortedPpts.sort((a, b) => {
+            const cmp = String(a.title || '').localeCompare(String(b.title || ''), undefined, { sensitivity: 'base' });
+            return classroomSortDir === 'asc' ? cmp : -cmp;
+        });
+    } else if (classroomSortField === 'modified') {
+        sortedPpts.sort((a, b) => {
+            const ta = Number(a.timemodified || a.timecreated || 0);
+            const tb = Number(b.timemodified || b.timecreated || 0);
+            return classroomSortDir === 'asc' ? (ta - tb) : (tb - ta);
+        });
+    }
+
+    const totalChapters = sortedPpts.length;
     const totalPages = Math.max(1, Math.ceil(totalChapters / classroomChaptersPageSize));
     if (classroomChaptersCurrentPage > totalPages) classroomChaptersCurrentPage = totalPages;
     if (classroomChaptersCurrentPage < 1) classroomChaptersCurrentPage = 1;
 
     const startIndex = (classroomChaptersCurrentPage - 1) * classroomChaptersPageSize;
     const endIndex = Math.min(startIndex + classroomChaptersPageSize, totalChapters);
-    const pageChapters = ppts.slice(startIndex, endIndex);
+    const pageChapters = sortedPpts.slice(startIndex, endIndex);
+
+    const titleSortIcon = classroomSortField === 'title' ? (classroomSortDir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+    const modSortIcon = classroomSortField === 'modified' ? (classroomSortDir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
+    const allPageChecked = canUpload && pageChapters.length > 0 && pageChapters.every(p => selectedChapterIds.has(parseInt(p.id, 10)));
+    const isStudentUser = !!(currentUser && currentUser.role === 'student');
 
     let html = `
         <table class="ppt-table" style="table-layout: auto; width: 100%;">
             <thead>
                 <tr>
-                    <th style="min-width: 220px; text-align: left;">Chapter Name</th>
+                    ${canUpload ? `
+                    <th style="width: 40px; text-align: center;">
+                        <input type="checkbox" id="chapters-select-all" class="chapter-checkbox" ${allPageChecked ? 'checked' : ''} onchange="toggleAllChapterCheckboxes(this.checked)" title="Select all chapters on this page" aria-label="Select all chapters">
+                    </th>
+                    ` : ''}
+                    <th class="th-sortable ${classroomSortField === 'title' ? 'sort-active' : ''}" style="min-width: 220px; text-align: left;" onclick="toggleClassroomSort('title')" title="Sort by Chapter Name">
+                        <span>Chapter Name</span><span class="sort-indicator">${titleSortIcon}</span>
+                    </th>
                     <th style="width: 170px; min-width: 150px; text-align: left;">Course Status</th>
-                    <th style="width: 180px; min-width: 160px; text-align: left;">Modified</th>
-                    <th style="width: 1%; white-space: nowrap; text-align: right; padding-right: 1.25rem;">Action</th>
+                    <th class="th-sortable ${classroomSortField === 'modified' ? 'sort-active' : ''}" style="width: 180px; min-width: 160px; text-align: left;" onclick="toggleClassroomSort('modified')" title="Sort by Modified Date">
+                        <span>Modified</span><span class="sort-indicator">${modSortIcon}</span>
+                    </th>
+                    ${!isStudentUser ? '<th style="width: 110px; white-space: nowrap; text-align: center;">Action</th>' : ''}
                 </tr>
             </thead>
             <tbody>
     `;
 
     pageChapters.forEach(p => {
-        const isPlayingThis = (activePlayingPptId === parseInt(p.id));
+        const pId = parseInt(p.id, 10);
+        const isPlayingThis = (activePlayingPptId === pId);
         const safeTitle = escJs(p.title);
-        const chStatus = getChapterStatus(p.id);
+        const chStatus = getChapterStatus(pId);
+        const isChecked = selectedChapterIds.has(pId);
+        const hasAttachedFile = !!(p.original_filename && p.has_file !== false);
+        const rawModTime = p.timemodified || p.timecreated || p.timecreated_formatted;
 
         html += `
             <tr class="${isPlayingThis ? 'active-playing-row' : ''}">
+                ${canUpload ? `
+                <td style="text-align: center;">
+                    <input type="checkbox" class="chapter-checkbox chapter-row-checkbox" value="${pId}" ${isChecked ? 'checked' : ''} onchange="toggleChapterCheckbox(${pId}, this.checked)" aria-label="Select chapter ${esc(p.title)}">
+                </td>
+                ` : ''}
                 <td style="text-align: left;">
                     <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
-                        <div class="ppt-title-link" onclick="playPptVideo(${p.id}, '${safeTitle}')" title="Click to watch lecture video">
+                        <div class="ppt-title-link" onclick="playPptVideo(${pId}, '${safeTitle}')" title="Click to watch lecture video">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color: var(--amc-crimson); flex-shrink: 0;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                             <span style="font-weight: 600; color: var(--text-main); font-size: 0.92rem;">${esc(p.title)}</span>
                         </div>
@@ -2650,7 +3251,7 @@ function renderCoursePpts(ppts, canUpload) {
                     </div>
                 </td>
                 <td style="text-align: left;">
-                    <select id="chapter-status-select-${p.id}" class="chapter-status-select status-${chStatus}" onchange="changeChapterStatus(${p.id}, this.value)">
+                    <select id="chapter-status-select-${pId}" class="chapter-status-select status-${chStatus}" onchange="changeChapterStatus(${pId}, this.value)">
                         <option value="not_started" ${chStatus === 'not_started' ? 'selected' : ''}>Not Started</option>
                         <option value="in_progress" ${chStatus === 'in_progress' ? 'selected' : ''}>In Progress</option>
                         <option value="complete" ${chStatus === 'complete' ? 'selected' : ''}>Complete</option>
@@ -2659,43 +3260,40 @@ function renderCoursePpts(ppts, canUpload) {
                 <td style="text-align: left;">
                     <div style="display: flex; align-items: center; gap: 0.45rem; color: var(--text-muted); font-size: 0.84rem;">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--text-dim); flex-shrink: 0;"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                        <span class="ppt-time-val" data-raw-time="${p.timecreated || p.timecreated_formatted}">${esc(formatDateTime(p.timecreated || p.timecreated_formatted))}</span>
+                        <span class="ppt-time-val" data-raw-time="${rawModTime}">${esc(formatDateTime(rawModTime))}</span>
                     </div>
                 </td>
-                <td style="width: 1%; white-space: nowrap; text-align: right; padding-right: 1.25rem;">
-                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 0.45rem;">
+                ${!isStudentUser ? `
+                <td style="width: 110px; white-space: nowrap; text-align: center;">
+                    <div style="display: flex; align-items: center; justify-content: center; gap: 0.45rem;">
                         ${canUpload ? `
-                        <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${p.id})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit / Update Presentation" aria-label="Edit / Update Presentation">
+                        <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${pId})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit Chapter" aria-label="Edit Chapter">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
                         ` : ''}
                         <div class="download-dropdown-wrap">
-                            <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${p.id}" onclick="toggleDownloadDropdown(${p.id}, event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
+                            <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${pId}" onclick="toggleDownloadDropdown(${pId}, event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             </button>
-                            <div id="download-dropdown-${p.id}" class="download-dropdown-menu" style="display: none;">
+                            <div id="download-dropdown-${pId}" class="download-dropdown-menu" style="display: none;">
                                 <div class="download-dropdown-header">Download Options</div>
-                                <button type="button" class="download-dropdown-item" onclick="downloadCourseAsset(${p.id}, 'ppt', event)">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
-                                    <span>Download PPT</span>
-                                </button>
-                                <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${p.id}, 'video', event, ${p.has_media ? 'true' : 'false'})">
+                                <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${pId}, 'video', event, ${p.has_media ? 'true' : 'false'})">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
                                     <span>Download Video</span>
                                 </button>
-                                <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset(${p.id}, 'all', event)">
+                                <button type="button" class="download-dropdown-item ${hasAttachedFile ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${pId}, 'file', event, ${hasAttachedFile ? 'true' : 'false'})">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
+                                    <span>Download Files</span>
+                                </button>
+                                <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset(${pId}, 'all', event)">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                                     <span>Download All Attachments</span>
                                 </button>
                             </div>
                         </div>
-                        ${canUpload ? `
-                        <button class="btn-card danger btn-table-action" onclick="openDeletePptModal(${p.id}, '${safeTitle}')" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: #f87171; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1);" title="Delete" aria-label="Delete">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                        </button>
-                        ` : ''}
                     </div>
                 </td>
+                ` : ''}
             </tr>
         `;
     });
@@ -2801,32 +3399,17 @@ function openEditPptModal(pptId) {
 
     document.getElementById('ppt-form-course-id').value = cId;
     document.getElementById('ppt-form-title').value = ppt.title || '';
-    document.getElementById('ppt-form-slides').value = ppt.slide_count || '';
+    const slidesInpEdit = document.getElementById('ppt-form-slides');
+    if (slidesInpEdit) slidesInpEdit.value = ppt.slide_count || '';
     document.getElementById('ppt-form-file').value = '';
     const mediaInput = document.getElementById('ppt-form-media-file');
     if (mediaInput) mediaInput.value = '';
 
     const selInfo = document.getElementById('ppt-file-selected-info');
-    const nameEl = document.getElementById('ppt-selected-filename');
-    const sizeEl = document.getElementById('ppt-selected-filesize');
-    if (ppt.original_filename) {
-        if (nameEl) nameEl.textContent = `Current File: ${ppt.original_filename}`;
-        if (sizeEl) sizeEl.textContent = `${ppt.file_size_formatted || ''} (Click to choose new file to replace)`;
-        if (selInfo) selInfo.style.display = 'block';
-    } else {
-        if (selInfo) selInfo.style.display = 'none';
-    }
+    if (selInfo) selInfo.style.display = 'none';
 
     const mediaSelInfo = document.getElementById('media-file-selected-info');
-    const mediaNameEl = document.getElementById('media-selected-filename');
-    const mediaSizeEl = document.getElementById('media-selected-filesize');
-    if (ppt.media_filename) {
-        if (mediaNameEl) mediaNameEl.textContent = `Current Media: ${ppt.media_filename}`;
-        if (mediaSizeEl) mediaSizeEl.textContent = `${ppt.media_file_size_formatted || ''} • ${ppt.media_type ? ppt.media_type.toUpperCase() : 'MEDIA'} (Click to choose new file to replace)`;
-        if (mediaSelInfo) mediaSelInfo.style.display = 'block';
-    } else {
-        if (mediaSelInfo) mediaSelInfo.style.display = 'none';
-    }
+    if (mediaSelInfo) mediaSelInfo.style.display = 'none';
 
     const prog = document.getElementById('ppt-upload-progress-container');
     if (prog) prog.style.display = 'none';
@@ -3254,18 +3837,25 @@ function toggleDownloadDropdown(pptId, event) {
 }
 window.toggleDownloadDropdown = toggleDownloadDropdown;
 
-function downloadCourseAsset(pptId, type, event, hasMedia = true) {
+function downloadCourseAsset(pptId, type, event, hasAsset = true) {
     if (event) {
         event.stopPropagation();
         event.preventDefault();
+    }
+    if (currentUser && currentUser.role === 'student') {
+        return;
     }
     // Close dropdown
     document.querySelectorAll('.download-dropdown-menu').forEach(el => {
         el.style.display = 'none';
     });
 
-    if (type === 'video' && !hasMedia) {
+    if (type === 'video' && !hasAsset) {
         showToast('No video lecture is attached to this chapter', 'warning');
+        return;
+    }
+    if ((type === 'file' || type === 'ppt') && !hasAsset) {
+        showToast('No file is attached to this chapter', 'warning');
         return;
     }
 
@@ -3278,7 +3868,8 @@ function downloadCourseAsset(pptId, type, event, hasMedia = true) {
     document.body.removeChild(link);
 
     const labels = {
-        'ppt': 'PPT presentation',
+        'ppt': 'attached file',
+        'file': 'attached file',
         'video': 'lecture video',
         'all': 'all attachments bundle'
     };
@@ -3303,16 +3894,71 @@ if (!window._downloadDropdownCloseBound) {
     });
 }
 
-function openDeletePptModal(pptId, pptTitle) {
-    document.getElementById('delete-ppt-id').value = pptId;
-    const titleEl = document.getElementById('delete-ppt-title-display');
-    if (titleEl) titleEl.textContent = `"${pptTitle}"`;
+function toggleDeleteChapterConfirmButton() {
+    const chk = document.getElementById('delete-ppt-confirm-checkbox');
+    const btn = document.getElementById('btn-confirm-delete-ppt');
+    if (!btn) return;
+    const isChecked = !!(chk && chk.checked);
+    btn.disabled = !isChecked;
+    btn.style.opacity = isChecked ? '1' : '0.5';
+    btn.style.cursor = isChecked ? 'pointer' : 'not-allowed';
+}
+window.toggleDeleteChapterConfirmButton = toggleDeleteChapterConfirmButton;
+
+function showDeleteChaptersConfirmModal(ids, singleTitle = '') {
+    const cleanIds = ids.map(id => parseInt(id, 10)).filter(id => id > 0);
+    if (cleanIds.length === 0) return;
+
+    document.getElementById('delete-ppt-id').value = cleanIds.length === 1 ? String(cleanIds[0]) : '';
+    const idsEl = document.getElementById('delete-ppt-ids');
+    if (idsEl) idsEl.value = cleanIds.join(',');
+
+    const msgEl = document.getElementById('delete-ppt-message');
+    if (msgEl) {
+        if (cleanIds.length === 1) {
+            const chapter = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === cleanIds[0]);
+            const resolvedTitle = singleTitle || (chapter ? chapter.title : 'this chapter');
+            msgEl.innerHTML = `Are you sure you want to permanently delete the chapter <strong id="delete-ppt-title-display" style="color: var(--gold-light); word-break: break-all;">"${esc(resolvedTitle)}"</strong> from this course?`;
+        } else {
+            msgEl.innerHTML = `Are you sure you want to permanently delete the <strong>${cleanIds.length} selected chapters</strong> from this course?`;
+        }
+    }
+
+    const chk = document.getElementById('delete-ppt-confirm-checkbox');
+    if (chk) chk.checked = false;
+    toggleDeleteChapterConfirmButton();
+
     document.getElementById('modal-delete-ppt-confirm').classList.add('visible');
 }
 
+function openDeletePptModal(pptId, pptTitle) {
+    showDeleteChaptersConfirmModal([pptId], pptTitle);
+}
+window.openDeletePptModal = openDeletePptModal;
+
+function openDeleteSelectedChaptersModal() {
+    const ids = Array.from(selectedChapterIds);
+    if (ids.length === 0) {
+        showToast('Please select at least one chapter checkbox to delete', 'warning');
+        return;
+    }
+    showDeleteChaptersConfirmModal(ids);
+}
+window.openDeleteSelectedChaptersModal = openDeleteSelectedChaptersModal;
+
 async function submitDeletePpt() {
-    const pptId = parseInt(document.getElementById('delete-ppt-id').value);
-    if (!pptId) return;
+    const idsRaw = (document.getElementById('delete-ppt-ids')?.value || '').trim();
+    const singleId = parseInt(document.getElementById('delete-ppt-id')?.value || '0', 10);
+    const idsToDelete = idsRaw
+        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 0)
+        : (singleId > 0 ? [singleId] : []);
+    if (idsToDelete.length === 0) return;
+
+    const chk = document.getElementById('delete-ppt-confirm-checkbox');
+    if (chk && !chk.checked) {
+        showToast('Please check the confirmation checkbox to proceed', 'warning');
+        return;
+    }
 
     const btn = document.getElementById('btn-confirm-delete-ppt');
     if (btn) {
@@ -3320,36 +3966,43 @@ async function submitDeletePpt() {
         btn.innerHTML = 'Deleting...';
     }
 
+    let deletedCount = 0;
+    let lastErr = '';
     try {
-        const res = await fetch(`/api/course-ppts/${pptId}/delete`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: pptId })
-        });
-        const data = await res.json();
-
-        if (data.status === 'success') {
-            showToast(data.message || 'Presentation deleted', 'success');
-            closeModal('modal-delete-ppt-confirm');
-
-            // If the deleted PPT is currently playing in the video player, close the video player
-            if (activePlayingPptId === pptId) {
-                closeClassroomVideo();
+        for (const id of idsToDelete) {
+            const res = await fetch(`/api/course-ppts/${id}/delete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id })
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                deletedCount++;
+                selectedChapterIds.delete(id);
+                if (activePlayingPptId === id) {
+                    closeClassroomVideo();
+                }
+            } else {
+                lastErr = data.message || 'Failed to delete chapter';
             }
+        }
 
-            // Refresh PPT library
+        if (deletedCount > 0) {
+            showToast(deletedCount === 1 ? 'Chapter deleted successfully' : `${deletedCount} chapters deleted successfully`, 'success');
+            closeModal('modal-delete-ppt-confirm');
+            updateClassroomDeleteButtonState();
             if (activeCourseId) {
                 loadCoursePpts(activeCourseId);
             }
         } else {
-            showToast(data.message || 'Failed to delete presentation', 'error');
+            showToast(lastErr || 'Failed to delete chapter', 'error');
         }
     } catch (err) {
-        showToast('Connection error while deleting presentation', 'error');
+        showToast('Connection error while deleting chapter', 'error');
     } finally {
         if (btn) {
-            btn.disabled = false;
             btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg><span>Delete</span>';
+            toggleDeleteChapterConfirmButton();
         }
     }
 }
@@ -3359,12 +4012,302 @@ async function submitDeletePpt() {
 // ============================================================
 let usersCurrentPage = 1;
 const usersPageSize = 20;
+let usersFilterRoles = new Set();
+let usersFilterStatuses = new Set();
+let usersFilterAcademicYears = new Set();
+let usersSortField = null; // 'username' | 'name' | 'dob' | null
+let usersSortDir = 'asc';
+const selectedUserIds = new Set();
 
 function changeUsersPage(newPage) {
     usersCurrentPage = newPage;
     renderUsers(allUsers);
 }
 window.changeUsersPage = changeUsersPage;
+
+function closeUsersFilterDropdown() {
+    const menu = document.getElementById('users-unified-filter-menu');
+    const btn = document.getElementById('users-unified-filter-btn');
+    if (menu) menu.style.display = 'none';
+    if (btn) {
+        btn.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
+    }
+}
+window.closeUsersFilterDropdown = closeUsersFilterDropdown;
+
+function toggleUsersFilterDropdown(e) {
+    if (e) e.stopPropagation();
+    const menu = document.getElementById('users-unified-filter-menu');
+    const btn = document.getElementById('users-unified-filter-btn');
+    if (!menu || !btn) return;
+    const isOpen = menu.style.display === 'block';
+    if (isOpen) {
+        closeUsersFilterDropdown();
+    } else {
+        menu.style.display = 'block';
+        btn.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+    }
+}
+window.toggleUsersFilterDropdown = toggleUsersFilterDropdown;
+
+function getCheckedUsersFilterValues() {
+    const roles = Array.from(document.querySelectorAll('.users-filter-chk-role:checked')).map(cb => cb.value);
+    const statuses = Array.from(document.querySelectorAll('.users-filter-chk-status:checked')).map(cb => cb.value);
+    const ays = Array.from(document.querySelectorAll('.users-filter-chk-ay:checked')).map(cb => cb.value);
+    return { roles, statuses, ays };
+}
+
+function updateUsersUnifiedFilterLabel() {
+    const labelEl = document.getElementById('users-unified-filter-label');
+    const btnEl = document.getElementById('users-unified-filter-btn');
+    if (!labelEl) return;
+    const { roles, statuses, ays } = getCheckedUsersFilterValues();
+    const roleLabelMap = { student: 'Student Officer', courseadmin: 'Course Admin', instituteadmin: 'Institute Admin' };
+    const statusLabelMap = { '0': 'Active', '1': 'Deactive' };
+
+    const selectedNames = [
+        ...roles.map(r => roleLabelMap[r] || r),
+        ...statuses.map(s => statusLabelMap[s] || s),
+        ...ays
+    ];
+    if (selectedNames.length === 0) {
+        labelEl.textContent = 'Advance';
+        if (btnEl) btnEl.removeAttribute('title');
+    } else if (selectedNames.length <= 2) {
+        labelEl.textContent = `Advance: ${selectedNames.join(', ')}`;
+        if (btnEl) btnEl.title = selectedNames.join(', ');
+    } else {
+        labelEl.textContent = `Advance (${selectedNames.length})`;
+        if (btnEl) btnEl.title = selectedNames.join(', ');
+    }
+}
+
+function onUsersFilterCheckboxChange() {
+    applyUsersFilter(false);
+}
+window.onUsersFilterCheckboxChange = onUsersFilterCheckboxChange;
+
+document.addEventListener('click', (e) => {
+    const wrap = document.getElementById('users-unified-filter-wrapper');
+    if (wrap && !wrap.contains(e.target)) {
+        closeUsersFilterDropdown();
+    }
+});
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        closeUsersFilterDropdown();
+    }
+});
+
+function applyUsersFilter(shouldClose = true) {
+    const { roles, statuses, ays } = getCheckedUsersFilterValues();
+
+    usersFilterRoles = new Set(roles);
+    usersFilterStatuses = new Set(statuses);
+    usersFilterAcademicYears = new Set(ays.map(y => y.trim().toLowerCase()));
+    usersCurrentPage = 1;
+
+    if (shouldClose) closeUsersFilterDropdown();
+    updateUsersUnifiedFilterLabel();
+
+    const rmBtn = document.getElementById('btn-remove-users-filters');
+    if (rmBtn) {
+        const hasFilter = (usersFilterRoles.size > 0 || usersFilterStatuses.size > 0 || usersFilterAcademicYears.size > 0);
+        rmBtn.style.display = hasFilter ? 'inline-block' : 'none';
+    }
+    renderUsers(allUsers);
+}
+window.applyUsersFilter = applyUsersFilter;
+
+function resetUsersFilter() {
+    document.querySelectorAll('.users-filter-chk-role, .users-filter-chk-status, .users-filter-chk-ay').forEach(cb => {
+        cb.checked = false;
+    });
+
+    usersFilterRoles = new Set();
+    usersFilterStatuses = new Set();
+    usersFilterAcademicYears = new Set();
+    usersCurrentPage = 1;
+
+    closeUsersFilterDropdown();
+    updateUsersUnifiedFilterLabel();
+
+    const rmBtn = document.getElementById('btn-remove-users-filters');
+    if (rmBtn) rmBtn.style.display = 'none';
+
+    renderUsers(allUsers);
+}
+window.resetUsersFilter = resetUsersFilter;
+
+function toggleUsersSort(field) {
+    if (usersSortField === field) {
+        usersSortDir = (usersSortDir === 'asc') ? 'desc' : 'asc';
+    } else {
+        usersSortField = field;
+        usersSortDir = 'asc';
+    }
+    usersCurrentPage = 1;
+    renderUsers(allUsers);
+}
+window.toggleUsersSort = toggleUsersSort;
+
+function updateUsersSortHeadersUI() {
+    ['username', 'name', 'dob'].forEach(f => {
+        const th = document.getElementById(`th-users-sort-${f}`);
+        const icon = document.getElementById(`users-sort-icon-${f}`);
+        if (th) {
+            th.classList.toggle('sort-active', usersSortField === f);
+        }
+        if (icon) {
+            icon.innerHTML = (usersSortField === f)
+                ? (usersSortDir === 'asc' ? '&#9650;' : '&#9660;')
+                : '&#8645;';
+        }
+    });
+}
+
+function getUserPrimaryRoleKey(u) {
+    if (Array.isArray(u.roles) && u.roles.length > 0) {
+        const s = String(u.roles[0].shortname || u.roles[0].name || '').toLowerCase();
+        if (s === 'instituteadmin' || s.includes('inst')) return 'instituteadmin';
+        if (s === 'courseadmin' || s.includes('course')) return 'courseadmin';
+        return 'student';
+    }
+    const r = String(u.role || '').toLowerCase();
+    if (r === 'instituteadmin' || r.includes('inst')) return 'instituteadmin';
+    if (r === 'courseadmin' || r.includes('course')) return 'courseadmin';
+    return 'student';
+}
+
+function getFilteredAndSortedUsers(users) {
+    let list = Array.isArray(users) ? [...users] : [];
+
+    if (usersFilterRoles.size > 0) {
+        list = list.filter(u => usersFilterRoles.has(getUserPrimaryRoleKey(u)));
+    }
+    if (usersFilterStatuses.size > 0) {
+        list = list.filter(u => usersFilterStatuses.has(String(u.suspended == 1 ? '1' : '0')));
+    }
+    if (usersFilterAcademicYears.size > 0) {
+        list = list.filter(u => usersFilterAcademicYears.has(String(u.academic_year || '').trim().toLowerCase()));
+    }
+
+    if (usersSortField === 'username') {
+        list.sort((a, b) => {
+            const cmp = String(a.username || '').localeCompare(String(b.username || ''), undefined, { numeric: true, sensitivity: 'base' });
+            return usersSortDir === 'asc' ? cmp : -cmp;
+        });
+    } else if (usersSortField === 'name') {
+        list.sort((a, b) => {
+            const na = `${a.firstname || ''} ${a.lastname || ''}`.trim();
+            const nb = `${b.firstname || ''} ${b.lastname || ''}`.trim();
+            const cmp = na.localeCompare(nb, undefined, { sensitivity: 'base' });
+            return usersSortDir === 'asc' ? cmp : -cmp;
+        });
+    } else if (usersSortField === 'dob') {
+        list.sort((a, b) => {
+            const da = normalizeDobForInput(a.dob) || '';
+            const db = normalizeDobForInput(b.dob) || '';
+            if (!da && !db) return 0;
+            if (!da) return 1;
+            if (!db) return -1;
+            const cmp = da.localeCompare(db);
+            return usersSortDir === 'asc' ? cmp : -cmp;
+        });
+    }
+
+    return list;
+}
+
+function updateUsersBulkButtonsState() {
+    const count = selectedUserIds.size;
+    const hasSelection = count > 0;
+    const delBtn = document.getElementById('btn-delete-selected-users');
+    if (delBtn) {
+        const span = delBtn.querySelector('span');
+        if (span) span.textContent = hasSelection ? `Delete (${count})` : 'Delete';
+        delBtn.disabled = !hasSelection;
+        delBtn.classList.toggle('is-idle', !hasSelection);
+        delBtn.style.opacity = '';
+    }
+    const statusBtn = document.getElementById('btn-bulk-status-users');
+    if (statusBtn) {
+        const span = statusBtn.querySelector('span');
+        if (span) span.textContent = hasSelection ? `Update Status (${count})` : 'Update Status';
+        statusBtn.disabled = !hasSelection;
+        statusBtn.classList.toggle('is-idle', !hasSelection);
+        statusBtn.style.opacity = '';
+    }
+}
+
+function toggleUserCheckbox(userId, checked) {
+    const idNum = parseInt(userId, 10);
+    if (checked) {
+        selectedUserIds.add(idNum);
+    } else {
+        selectedUserIds.delete(idNum);
+    }
+    const selectAll = document.getElementById('users-select-all');
+    const rowBoxes = Array.from(document.querySelectorAll('.user-row-checkbox:not(:disabled)'));
+    if (selectAll) {
+        selectAll.checked = rowBoxes.length > 0 && rowBoxes.every(cb => cb.checked);
+    }
+    updateUsersBulkButtonsState();
+}
+window.toggleUserCheckbox = toggleUserCheckbox;
+
+function toggleAllUserCheckboxes(checked) {
+    const rowBoxes = document.querySelectorAll('.user-row-checkbox:not(:disabled)');
+    rowBoxes.forEach(cb => {
+        cb.checked = checked;
+        const idNum = parseInt(cb.value, 10);
+        if (checked) {
+            selectedUserIds.add(idNum);
+        } else {
+            selectedUserIds.delete(idNum);
+        }
+    });
+    updateUsersBulkButtonsState();
+}
+window.toggleAllUserCheckboxes = toggleAllUserCheckboxes;
+
+async function applyBulkUserStatus() {
+    const ids = Array.from(selectedUserIds);
+    if (ids.length === 0) {
+        showToast('Please select at least one user checkbox to update status', 'warning');
+        return;
+    }
+    const sel = document.getElementById('users-bulk-status-select');
+    const suspended = sel ? parseInt(sel.value, 10) : 0;
+    const statusLabel = suspended === 1 ? 'Deactive' : 'Active';
+    const btn = document.getElementById('btn-bulk-status-users');
+    if (btn) btn.disabled = true;
+
+    try {
+        const res = await fetch('/api/users/bulk-status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_ids: ids, suspended })
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(data.message || `Updated ${ids.length} user(s) to ${statusLabel}`, 'success');
+            selectedUserIds.clear();
+            await loadUsers();
+        } else {
+            showToast(data.message || 'Failed to update user status', 'error');
+        }
+    } catch (e) {
+        showToast('Connection error: ' + e.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+        updateUsersBulkButtonsState();
+    }
+}
+window.applyBulkUserStatus = applyBulkUserStatus;
 
 async function loadUsers() {
     try {
@@ -3384,6 +4327,7 @@ async function loadUsers() {
             }
             allUsers = loadedUsers;
             window.allUsers = allUsers;
+            await loadAcademicYears();
             renderUsers(allUsers);
         } else {
             showToast(data.message || 'Failed to fetch users', 'error');
@@ -3399,27 +4343,16 @@ function formatMobileNumber(raw) {
     if (!str || str === '-') return '-';
 
     const digits = str.replace(/\D/g, '');
-
-    // 10 digits standard mobile number (e.g. 3698520147 or 9415012001)
     if (digits.length === 10) {
-        return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+        return digits;
     }
-
-    // 12 digits starting with country code 91
     if (digits.length === 12 && digits.startsWith('91')) {
-        return `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`;
+        return digits.slice(2, 12);
     }
-
-    // 11 digits starting with 0
     if (digits.length === 11 && digits.startsWith('0')) {
-        return `+91 ${digits.slice(1, 6)} ${digits.slice(6)}`;
+        return digits.slice(1, 11);
     }
-
-    if (str.startsWith('+')) {
-        return str;
-    }
-
-    return `+91 ${str}`;
+    return digits ? digits.slice(0, 10) : str;
 }
 
 function renderUsers(users) {
@@ -3428,20 +4361,43 @@ function renderUsers(users) {
     if (!tbody) return;
     tbody.innerHTML = '';
 
-    if (!users || users.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 1.5rem;">No users found.</td></tr>';
+    // Prune stale selected user IDs no longer in allUsers
+    const validIds = new Set((allUsers || []).map(u => parseInt(u.id, 10)));
+    Array.from(selectedUserIds).forEach(id => {
+        if (!validIds.has(id)) selectedUserIds.delete(id);
+    });
+
+    updateUsersSortHeadersUI();
+
+    const filteredUsers = getFilteredAndSortedUsers(users);
+
+    if (!filteredUsers || filteredUsers.length === 0) {
+        const selectAll = document.getElementById('users-select-all');
+        if (selectAll) selectAll.checked = false;
+        updateUsersBulkButtonsState();
+        tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; color: var(--text-muted); padding: 1.5rem;">No users found matching the selected criteria.</td></tr>';
         if (paginationContainer) paginationContainer.innerHTML = '';
         return;
     }
 
-    const totalUsers = users.length;
+    const totalUsers = filteredUsers.length;
     const totalPages = Math.max(1, Math.ceil(totalUsers / usersPageSize));
     if (usersCurrentPage > totalPages) usersCurrentPage = totalPages;
     if (usersCurrentPage < 1) usersCurrentPage = 1;
 
     const startIndex = (usersCurrentPage - 1) * usersPageSize;
     const endIndex = Math.min(startIndex + usersPageSize, totalUsers);
-    const pageUsers = users.slice(startIndex, endIndex);
+    const pageUsers = filteredUsers.slice(startIndex, endIndex);
+
+    const eligiblePageUsers = pageUsers.filter(u => {
+        const isSelf = currentUser && parseInt(currentUser.id) === parseInt(u.id);
+        return !(isSelf || u.username === 'siteadmin' || parseInt(u.id) <= 2);
+    });
+    const selectAll = document.getElementById('users-select-all');
+    if (selectAll) {
+        selectAll.checked = eligiblePageUsers.length > 0 && eligiblePageUsers.every(u => selectedUserIds.has(parseInt(u.id, 10)));
+    }
+    updateUsersBulkButtonsState();
 
     pageUsers.forEach(u => {
         let userRolesList = [];
@@ -3474,18 +4430,27 @@ function renderUsers(users) {
             ? `<span class="badge-status-suspended"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444;"></span>Deactive</span>`
             : `<span class="badge-status-active"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#22c55e;"></span>Active</span>`;
 
-        const isSelf = currentUser && parseInt(currentUser.id) === parseInt(u.id);
-        const isProtected = isSelf || u.username === 'siteadmin' || parseInt(u.id) <= 2;
+        const uId = parseInt(u.id, 10);
+        const isSelf = currentUser && parseInt(currentUser.id) === uId;
+        const isProtected = isSelf || u.username === 'siteadmin' || uId <= 2;
+        const isChecked = !isProtected && selectedUserIds.has(uId);
 
         const formattedDob = formatDateOnly(u.dob);
+        const formattedDoj = formatDateOnly(u.doj);
+        const academicYearDisplay = u.academic_year ? esc(u.academic_year) : '-';
         const formattedMobile = formatMobileNumber(u.mobile || u.phone1 || u.phone2);
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
+            <td style="text-align: center;">
+                <input type="checkbox" class="chapter-checkbox user-row-checkbox" value="${uId}" ${isChecked ? 'checked' : ''} ${isProtected ? 'disabled title="Protected account"' : `onchange="toggleUserCheckbox(${uId}, this.checked)"`} aria-label="Select user ${esc(u.username)}">
+            </td>
             <td><code>${esc(u.username)}</code></td>
             <td style="font-weight: 600;">${esc(u.firstname)} ${esc(u.lastname)}</td>
             <td>${esc(u.email || '-')}</td>
             <td style="white-space: nowrap;">${esc(formattedDob)}</td>
+            <td style="white-space: nowrap;">${esc(formattedDoj)}</td>
+            <td style="white-space: nowrap;">${academicYearDisplay}</td>
             <td style="font-family: var(--font-mono); font-size: 0.85rem; letter-spacing: 0.3px; white-space: nowrap;">${esc(formattedMobile)}</td>
             <td>${roleLabels}</td>
             <td>${statusTag}</td>
@@ -3494,15 +4459,6 @@ function renderUsers(users) {
                     <button type="button" class="btn-card btn-table-action btn-edit-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit" aria-label="Edit" onclick="openEditUserModal(${u.id})">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>
-                    ${isProtected ? `
-                    <button type="button" class="btn-card btn-table-action" disabled title="${isSelf ? 'Cannot delete your active session account' : 'Protected administrator'}" aria-label="Delete" style="width: 32px; height: 32px; padding: 0; opacity: 0.35; cursor: not-allowed; display: inline-flex; align-items: center; justify-content: center;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                    </button>
-                    ` : `
-                    <button type="button" class="btn-card danger btn-table-action btn-delete-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Delete" aria-label="Delete" onclick="confirmDeleteUser(${u.id}, '${esc(u.username)}', '${esc(u.firstname + ' ' + u.lastname)}')">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-                    </button>
-                    `}
                 </div>
             </td>
         `;
@@ -3609,11 +4565,15 @@ function maybeAutoFillCreateUserPassword() {
     const gen = generateDefaultOfficerPassword(fname, dobVal);
     if (gen) {
         pwdInput.value = gen;
+        if (typeof validateUserFieldInfoButton === 'function') {
+            validateUserFieldInfoButton('password');
+        }
     }
 }
 
 let dobCalViewYear = new Date().getFullYear();
 let dobCalViewMonth = new Date().getMonth();
+let activeCalendarTarget = 'dob'; // 'dob' | 'doj'
 
 function formatDobIsoToDisplay(iso) {
     const norm = normalizeDobForInput(iso);
@@ -3636,9 +4596,10 @@ function parseDobDisplayToIso(raw) {
     return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-function setUserFormDob(val, keepDisplayText = false) {
-    const hiddenEl = document.getElementById('user-form-dob');
-    const displayEl = document.getElementById('user-form-dob-display');
+function setUserFormDate(target, val, keepDisplayText = false) {
+    const isDoj = (target === 'doj');
+    const hiddenEl = document.getElementById(isDoj ? 'user-form-doj' : 'user-form-dob');
+    const displayEl = document.getElementById(isDoj ? 'user-form-doj-display' : 'user-form-dob-display');
     const iso = normalizeDobForInput(val);
     if (hiddenEl) hiddenEl.value = iso;
     if (displayEl && !keepDisplayText) {
@@ -3649,7 +4610,17 @@ function setUserFormDob(val, keepDisplayText = false) {
         dobCalViewYear = parseInt(p[0], 10);
         dobCalViewMonth = parseInt(p[1], 10) - 1;
     }
-    maybeAutoFillCreateUserPassword();
+    if (!isDoj) {
+        maybeAutoFillCreateUserPassword();
+    }
+}
+
+function setUserFormDob(val, keepDisplayText = false) {
+    setUserFormDate('dob', val, keepDisplayText);
+}
+
+function setUserFormDoj(val, keepDisplayText = false) {
+    setUserFormDate('doj', val, keepDisplayText);
 }
 
 function closeDobCalendar() {
@@ -3659,7 +4630,7 @@ function closeDobCalendar() {
 
 function positionDobCalendar() {
     const pop = document.getElementById('dob-calendar-popover');
-    const wrap = document.getElementById('dob-picker-wrapper');
+    const wrap = document.getElementById(activeCalendarTarget === 'doj' ? 'doj-picker-wrapper' : 'dob-picker-wrapper');
     if (!pop || !wrap || pop.style.display === 'none') return;
     const rect = wrap.getBoundingClientRect();
     const popW = pop.offsetWidth || 276;
@@ -3681,7 +4652,8 @@ function renderDobCalendar() {
     const minYear = Math.min(1940, dobCalViewYear);
     const maxYear = Math.max(currentYear + 2, dobCalViewYear);
 
-    const selectedIso = document.getElementById('user-form-dob')?.value || '';
+    const hiddenId = activeCalendarTarget === 'doj' ? 'user-form-doj' : 'user-form-dob';
+    const selectedIso = document.getElementById(hiddenId)?.value || '';
     const today = new Date();
     const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
@@ -3744,19 +4716,25 @@ function renderDobCalendar() {
     positionDobCalendar();
 }
 
-function toggleDobCalendar(e) {
+function toggleDobCalendar(e, target = 'dob') {
     if (e) e.stopPropagation();
     const pop = document.getElementById('dob-calendar-popover');
     if (!pop) return;
-    if (pop.style.display === 'block') {
+    if (pop.style.display === 'block' && activeCalendarTarget === target) {
         closeDobCalendar();
         return;
     }
-    const curIso = document.getElementById('user-form-dob')?.value || '';
+    activeCalendarTarget = (target === 'doj') ? 'doj' : 'dob';
+    const hiddenId = activeCalendarTarget === 'doj' ? 'user-form-doj' : 'user-form-dob';
+    const curIso = document.getElementById(hiddenId)?.value || '';
     if (curIso) {
         const p = curIso.split('-');
         dobCalViewYear = parseInt(p[0], 10);
         dobCalViewMonth = parseInt(p[1], 10) - 1;
+    } else if (activeCalendarTarget === 'doj') {
+        const now = new Date();
+        dobCalViewYear = now.getFullYear();
+        dobCalViewMonth = now.getMonth();
     } else {
         dobCalViewYear = 1995;
         dobCalViewMonth = 0;
@@ -3782,86 +4760,347 @@ function changeDobCalendarMonthYear(mVal, yVal) {
 window.changeDobCalendarMonthYear = changeDobCalendarMonthYear;
 
 function selectDobCalendarDate(iso) {
-    setUserFormDob(iso);
+    setUserFormDate(activeCalendarTarget, iso);
     closeDobCalendar();
 }
 window.selectDobCalendarDate = selectDobCalendarDate;
 
 function clearDobCalendarDate() {
-    setUserFormDob('');
+    setUserFormDate(activeCalendarTarget, '');
     closeDobCalendar();
 }
 window.clearDobCalendarDate = clearDobCalendarDate;
 
+function bindDateInputMask(target, displayId, hiddenId) {
+    const el = document.getElementById(displayId);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+        const rawDigits = e.target.value.replace(/\D/g, '').slice(0, 8);
+        let dd = rawDigits.slice(0, 2);
+        let mm = rawDigits.slice(2, 4);
+        const yyyy = rawDigits.slice(4, 8);
+
+        if (dd.length === 2) {
+            const dNum = parseInt(dd, 10);
+            if (dNum > 31) dd = '31';
+            else if (dNum === 0) dd = '01';
+        }
+        if (mm.length === 2) {
+            const mNum = parseInt(mm, 10);
+            if (mNum > 12) mm = '12';
+            else if (mNum === 0) mm = '01';
+        }
+
+        let formatted = dd;
+        if (rawDigits.length > 2) {
+            formatted += '-' + mm;
+        }
+        if (rawDigits.length > 4) {
+            formatted += '-' + yyyy;
+        }
+        if (e.target.value !== formatted) {
+            e.target.value = formatted;
+        }
+        const parsedIso = parseDobDisplayToIso(formatted);
+        if (parsedIso) {
+            setUserFormDate(target, parsedIso, true);
+            const pop = document.getElementById('dob-calendar-popover');
+            if (pop && pop.style.display === 'block' && activeCalendarTarget === target) renderDobCalendar();
+        } else {
+            const hiddenEl = document.getElementById(hiddenId);
+            if (hiddenEl) hiddenEl.value = '';
+        }
+    });
+    el.addEventListener('blur', (e) => {
+        const val = e.target.value.trim();
+        if (!val) {
+            setUserFormDate(target, '');
+        } else {
+            const iso = parseDobDisplayToIso(val);
+            if (iso) setUserFormDate(target, iso);
+        }
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const fnEl = document.getElementById('user-form-firstname');
-    const dobDisplayEl = document.getElementById('user-form-dob-display');
     const pwdEl = document.getElementById('user-form-password');
     const userModalBox = document.querySelector('#modal-user-form .modal-box');
 
     if (fnEl) fnEl.addEventListener('input', maybeAutoFillCreateUserPassword);
-    if (dobDisplayEl) {
-        dobDisplayEl.addEventListener('input', (e) => {
-            const rawDigits = e.target.value.replace(/\D/g, '').slice(0, 8);
-            let formatted = rawDigits;
-            if (rawDigits.length > 4) {
-                formatted = `${rawDigits.slice(0, 2)}-${rawDigits.slice(2, 4)}-${rawDigits.slice(4)}`;
-            } else if (rawDigits.length > 2) {
-                formatted = `${rawDigits.slice(0, 2)}-${rawDigits.slice(2)}`;
-            }
-            if (e.target.value !== formatted) {
-                e.target.value = formatted;
-            }
-            const parsedIso = parseDobDisplayToIso(formatted);
-            if (parsedIso) {
-                setUserFormDob(parsedIso, true);
-                const pop = document.getElementById('dob-calendar-popover');
-                if (pop && pop.style.display === 'block') renderDobCalendar();
-            } else {
-                const hiddenEl = document.getElementById('user-form-dob');
-                if (hiddenEl) hiddenEl.value = '';
-            }
-        });
-        dobDisplayEl.addEventListener('blur', (e) => {
-            const val = e.target.value.trim();
-            if (!val) {
-                setUserFormDob('');
-            } else {
-                const iso = parseDobDisplayToIso(val);
-                if (iso) setUserFormDob(iso);
-            }
-        });
-    }
+    bindDateInputMask('dob', 'user-form-dob-display', 'user-form-dob');
+    bindDateInputMask('doj', 'user-form-doj-display', 'user-form-doj');
     if (pwdEl) {
         pwdEl.addEventListener('input', () => {
             userFormPasswordManuallyEdited = (pwdEl.value.trim().length > 0);
         });
     }
     if (userModalBox) {
-        userModalBox.addEventListener('scroll', closeDobCalendar);
+        userModalBox.addEventListener('scroll', () => {
+            closeDobCalendar();
+            closeFieldInfoPopover();
+        });
     }
     document.addEventListener('click', (e) => {
         const pop = document.getElementById('dob-calendar-popover');
-        const wrap = document.getElementById('dob-picker-wrapper');
-        if (pop && pop.style.display === 'block' && !pop.contains(e.target) && (!wrap || !wrap.contains(e.target))) {
+        const dobWrap = document.getElementById('dob-picker-wrapper');
+        const dojWrap = document.getElementById('doj-picker-wrapper');
+        if (pop && pop.style.display === 'block' && !pop.contains(e.target) && (!dobWrap || !dobWrap.contains(e.target)) && (!dojWrap || !dojWrap.contains(e.target))) {
             closeDobCalendar();
+        }
+        const infoPop = document.getElementById('field-info-popover');
+        const infoBtn = e.target.closest ? e.target.closest('.field-info-btn') : null;
+        if (!infoBtn && infoPop && infoPop.style.display === 'block' && !infoPop.contains(e.target)) {
+            closeFieldInfoPopover();
         }
     });
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeDobCalendar();
+        if (e.key === 'Escape') {
+            closeDobCalendar();
+            closeFieldInfoPopover();
+        }
     });
-    window.addEventListener('resize', positionDobCalendar);
+    window.addEventListener('resize', () => {
+        positionDobCalendar();
+        closeFieldInfoPopover();
+    });
+    initFieldInfoButtons();
 });
 
+let activeFieldInfoBtn = null;
+let activeFieldInfoPinned = false;
+
+function closeFieldInfoPopover() {
+    const pop = document.getElementById('field-info-popover');
+    if (pop) {
+        pop.style.display = 'none';
+        pop.classList.remove('is-invalid', 'is-valid');
+    }
+    if (activeFieldInfoBtn) {
+        activeFieldInfoBtn.classList.remove('active');
+    }
+    activeFieldInfoBtn = null;
+    activeFieldInfoPinned = false;
+}
+window.closeFieldInfoPopover = closeFieldInfoPopover;
+
+function showFieldInfoPopover(btn, pinned = false) {
+    const pop = document.getElementById('field-info-popover');
+    if (!pop || !btn) return;
+    const title = btn.getAttribute('data-info-title') || '';
+    const msg = btn.getAttribute('data-info') || '';
+    if (!msg) return;
+
+    if (activeFieldInfoBtn && activeFieldInfoBtn !== btn) {
+        activeFieldInfoBtn.classList.remove('active');
+    }
+    activeFieldInfoBtn = btn;
+    activeFieldInfoPinned = !!pinned;
+    btn.classList.add('active');
+
+    pop.classList.toggle('is-invalid', btn.classList.contains('is-invalid'));
+    pop.classList.toggle('is-valid', btn.classList.contains('is-valid'));
+    pop.innerHTML = (title ? `<div class="field-info-popover-title">${esc(title)}</div>` : '') +
+        `<div>${esc(msg)}</div>`;
+    pop.style.display = 'block';
+
+    const rect = btn.getBoundingClientRect();
+    const popW = pop.offsetWidth || 260;
+    const popH = pop.offsetHeight || 90;
+    const left = Math.min(Math.max(10, rect.left - 8), window.innerWidth - popW - 10);
+    let top = rect.bottom + 8;
+    if (top + popH > window.innerHeight - 10 && (rect.top - popH - 8) >= 10) {
+        top = rect.top - popH - 8;
+    }
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+}
+
+function initFieldInfoButtons() {
+    document.querySelectorAll('.field-info-btn').forEach(btn => {
+        btn.tabIndex = -1;
+        if (btn.dataset.boundInfo) return;
+        btn.dataset.boundInfo = '1';
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (activeFieldInfoBtn === btn && activeFieldInfoPinned) {
+                closeFieldInfoPopover();
+            } else {
+                showFieldInfoPopover(btn, true);
+            }
+        });
+        btn.addEventListener('mouseenter', () => {
+            if (!activeFieldInfoPinned) {
+                showFieldInfoPopover(btn, false);
+            }
+        });
+        btn.addEventListener('mouseleave', () => {
+            if (!activeFieldInfoPinned && activeFieldInfoBtn === btn) {
+                closeFieldInfoPopover();
+            }
+        });
+        btn.addEventListener('focus', () => {
+            if (!activeFieldInfoPinned) {
+                showFieldInfoPopover(btn, false);
+            }
+        });
+        btn.addEventListener('blur', () => {
+            if (!activeFieldInfoPinned && activeFieldInfoBtn === btn) {
+                closeFieldInfoPopover();
+            }
+        });
+    });
+}
+
+const userFieldInfoTimers = {};
+const USER_FIELD_INFO_MAP = {
+    password: 'user-info-btn-password',
+    email: 'user-info-btn-email',
+    phone: 'user-info-btn-phone'
+};
+
+function clearUserFieldInfoTimer(fieldKey) {
+    if (userFieldInfoTimers[fieldKey]) {
+        clearTimeout(userFieldInfoTimers[fieldKey].fade);
+        clearTimeout(userFieldInfoTimers[fieldKey].hide);
+        delete userFieldInfoTimers[fieldKey];
+    }
+}
+
+function setUserFieldInfoState(fieldKey, state, message) {
+    const btnId = USER_FIELD_INFO_MAP[fieldKey];
+    const btn = btnId ? document.getElementById(btnId) : null;
+    if (!btn) return;
+
+    clearUserFieldInfoTimer(fieldKey);
+    btn.classList.remove('is-invalid', 'is-valid', 'is-fading', 'is-hidden');
+    if (message) {
+        btn.setAttribute('data-info', message);
+    }
+
+    if (state === 'invalid') {
+        btn.classList.add('is-invalid');
+        if (btn.classList.contains('active') && typeof showFieldInfoPopover === 'function') {
+            showFieldInfoPopover(btn, activeFieldInfoPinned);
+        }
+        return;
+    }
+
+    if (state === 'valid') {
+        btn.classList.add('is-valid');
+        if (btn.classList.contains('active') && typeof showFieldInfoPopover === 'function') {
+            showFieldInfoPopover(btn, activeFieldInfoPinned);
+        }
+        const fadeTimer = setTimeout(() => {
+            btn.classList.add('is-fading');
+            if (btn.classList.contains('active') && typeof closeFieldInfoPopover === 'function') {
+                closeFieldInfoPopover();
+            }
+        }, 1000);
+        const hideTimer = setTimeout(() => {
+            btn.classList.add('is-hidden');
+        }, 1350);
+        userFieldInfoTimers[fieldKey] = { fade: fadeTimer, hide: hideTimer };
+        return;
+    }
+
+    if (btn.classList.contains('active') && typeof showFieldInfoPopover === 'function') {
+        showFieldInfoPopover(btn, activeFieldInfoPinned);
+    }
+}
+
+function validateUserFieldInfoButton(fieldKey) {
+    const editUserId = parseInt(document.getElementById('user-form-id')?.value || '0', 10) || 0;
+
+    if (fieldKey === 'password') {
+        const val = document.getElementById('user-form-password')?.value || '';
+        if (!val) {
+            setUserFieldInfoState('password', 'neutral', 'Auto generated or formatted as NameFirst4letters@DDMM of DOB');
+            return;
+        }
+        const isStrong = val.length >= 8 &&
+            /[A-Z]/.test(val) &&
+            /[a-z]/.test(val) &&
+            /[0-9]/.test(val) &&
+            /[^a-zA-Z0-9]/.test(val);
+        setUserFieldInfoState(
+            'password',
+            isStrong ? 'valid' : 'invalid',
+            isStrong ? 'Valid password.' : 'Auto generated or formatted as NameFirst4letters@DDMM of DOB'
+        );
+        return;
+    }
+
+    if (fieldKey === 'email') {
+        const val = (document.getElementById('user-form-email')?.value || '').trim().toLowerCase();
+        if (!val) {
+            setUserFieldInfoState('email', 'neutral', "Email must contain '@' and a valid domain");
+            return;
+        }
+        const isSyntaxOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
+        const isDup = (allUsers || []).some(u =>
+            parseInt(u.id, 10) !== editUserId &&
+            String(u.email || '').trim().toLowerCase() === val
+        );
+        if (!isSyntaxOk) {
+            setUserFieldInfoState('email', 'invalid', "Email must contain '@' and a valid domain");
+        } else if (isDup) {
+            setUserFieldInfoState('email', 'invalid', 'This email is already registered.');
+        } else {
+            setUserFieldInfoState('email', 'valid', 'Valid email address.');
+        }
+        return;
+    }
+
+    if (fieldKey === 'phone') {
+        const val = (document.getElementById('user-form-phone')?.value || '').trim();
+        if (!val) {
+            setUserFieldInfoState('phone', 'neutral', 'Enter Valid 10 digit mobile number');
+            return;
+        }
+        const isTenDigits = /^\d{10}$/.test(val);
+        const isDup = (allUsers || []).some(u =>
+            parseInt(u.id, 10) !== editUserId &&
+            formatMobileNumber(u.mobile || u.phone1 || u.phone2) === val
+        );
+        if (!isTenDigits) {
+            setUserFieldInfoState('phone', 'invalid', 'Enter Valid 10 digit mobile number');
+        } else if (isDup) {
+            setUserFieldInfoState('phone', 'invalid', 'This mobile number is already registered.');
+        } else {
+            setUserFieldInfoState('phone', 'valid', 'Valid 10-digit mobile number.');
+        }
+    }
+}
+
+function resetUserFieldInfoButtons() {
+    setUserFieldInfoState('password', 'neutral', 'Auto generated or formatted as NameFirst4letters@DDMM of DOB');
+    setUserFieldInfoState('email', 'neutral', "Email must contain '@' and a valid domain");
+    setUserFieldInfoState('phone', 'neutral', 'Enter Valid 10 digit mobile number');
+}
+
+function initUserFormLiveFieldValidation() {
+    const bindings = [
+        ['user-form-password', 'password'],
+        ['user-form-email', 'email'],
+        ['user-form-phone', 'phone']
+    ];
+    bindings.forEach(([inputId, fieldKey]) => {
+        const el = document.getElementById(inputId);
+        if (!el || el.dataset.liveInfoBound) return;
+        el.dataset.liveInfoBound = '1';
+        el.addEventListener('input', () => validateUserFieldInfoButton(fieldKey));
+        el.addEventListener('blur', () => validateUserFieldInfoButton(fieldKey));
+    });
+}
+
 function toggleUserCoursesFieldByRole() {
-    const roleSelect = document.getElementById('user-form-role');
-    const coursesGroup = document.getElementById('user-form-courses-group');
-    if (!roleSelect || !coursesGroup) return;
-    coursesGroup.style.display = (roleSelect.value === 'instituteadmin') ? 'none' : '';
+    // Course selection removed from User Management form
 }
 window.toggleUserCoursesFieldByRole = toggleUserCoursesFieldByRole;
 
-function openCreateUserModal() {
+async function openCreateUserModal() {
     resetUserFormPasswordVisibility();
     userFormPasswordManuallyEdited = false;
     document.getElementById('modal-user-title').innerHTML = `
@@ -3879,16 +5118,26 @@ function openCreateUserModal() {
     document.getElementById('user-form-email').value = '';
     document.getElementById('user-form-phone').value = '';
     setUserFormDob('');
+    setUserFormDoj('');
     closeDobCalendar();
     document.getElementById('user-form-suspended').value = '0';
     document.getElementById('user-form-role').value = 'student';
-    toggleUserCoursesFieldByRole();
 
-    renderCoursesChecklist([]);
+    if (!academicYears || academicYears.length === 0) {
+        await loadAcademicYears();
+    } else {
+        populateAcademicYearDropdowns();
+    }
+    const aySelect = document.getElementById('user-form-academic-year');
+    if (aySelect) aySelect.value = '';
+
+    initUserFormLiveFieldValidation();
+    resetUserFieldInfoButtons();
+
     document.getElementById('modal-user-form').classList.add('visible');
 }
 
-function openEditUserModal(userId) {
+async function openEditUserModal(userId) {
     resetUserFormPasswordVisibility();
     const user = allUsers.find(u => parseInt(u.id) === parseInt(userId));
     if (!user) {
@@ -3917,12 +5166,13 @@ function openEditUserModal(userId) {
     document.getElementById('user-form-firstname').value = user.firstname || '';
     document.getElementById('user-form-lastname').value = user.lastname || '';
     document.getElementById('user-form-email').value = user.email || '';
-    document.getElementById('user-form-phone').value = formatMobileNumber(user.mobile || user.phone1 || user.phone2);
+    const editPhone = formatMobileNumber(user.mobile || user.phone1 || user.phone2);
+    document.getElementById('user-form-phone').value = (editPhone && editPhone !== '-') ? editPhone : '';
     setUserFormDob(user.dob);
+    setUserFormDoj(user.doj);
     closeDobCalendar();
     document.getElementById('user-form-suspended').value = user.suspended || '0';
 
-    // Primary role
     let primaryRole = user.role || 'student';
     if (user.roles && user.roles.length > 0) {
         const r = user.roles[0].shortname;
@@ -3931,23 +5181,96 @@ function openEditUserModal(userId) {
         }
     }
     document.getElementById('user-form-role').value = primaryRole;
-    toggleUserCoursesFieldByRole();
 
-    renderCoursesChecklist(user.assigned_courses || user.course_ids || []);
+    if (!academicYears || academicYears.length === 0) {
+        await loadAcademicYears();
+    } else {
+        populateAcademicYearDropdowns();
+    }
+    const aySelect = document.getElementById('user-form-academic-year');
+    if (aySelect) {
+        const userAy = String(user.academic_year || '').trim();
+        if (userAy && !Array.from(aySelect.options).some(opt => opt.value === userAy)) {
+            aySelect.insertAdjacentHTML('beforeend', `<option value="${esc(userAy)}">${esc(userAy)}</option>`);
+        }
+        aySelect.value = userAy;
+    }
+
+    initUserFormLiveFieldValidation();
+    resetUserFieldInfoButtons();
+    validateUserFieldInfoButton('password');
+    validateUserFieldInfoButton('email');
+    validateUserFieldInfoButton('phone');
+
     document.getElementById('modal-user-form').classList.add('visible');
 }
 
-function confirmDeleteUser(userId, username, fullName) {
-    document.getElementById('delete-user-id').value = userId;
-    const nameStr = fullName ? `${fullName} (${username})` : username;
-    document.getElementById('delete-user-display').textContent = nameStr;
+function toggleDeleteUserConfirmBtn() {
+    const chk = document.getElementById('delete-user-confirm-checkbox');
+    const btn = document.getElementById('btn-confirm-delete-user');
+    if (!btn) return;
+    const isChecked = !!(chk && chk.checked);
+    btn.disabled = !isChecked;
+    btn.style.opacity = isChecked ? '1' : '0.5';
+    btn.style.cursor = isChecked ? 'pointer' : 'not-allowed';
+}
+window.toggleDeleteUserConfirmBtn = toggleDeleteUserConfirmBtn;
+
+function showDeleteUsersConfirmModal(ids, singleUsername = '', singleFullName = '') {
+    const cleanIds = (ids || []).map(id => parseInt(id, 10)).filter(id => id > 2);
+    if (cleanIds.length === 0) return;
+
+    document.getElementById('delete-user-id').value = cleanIds.length === 1 ? String(cleanIds[0]) : '';
+    const idsEl = document.getElementById('delete-user-ids');
+    if (idsEl) idsEl.value = cleanIds.join(',');
+
+    const msgEl = document.getElementById('delete-user-message');
+    if (msgEl) {
+        if (cleanIds.length === 1) {
+            const u = allUsers.find(x => parseInt(x.id, 10) === cleanIds[0]);
+            const uname = singleUsername || (u ? u.username : 'user');
+            const fName = singleFullName || (u ? `${u.firstname || ''} ${u.lastname || ''}`.trim() : '');
+            const nameStr = fName ? `${fName} (${uname})` : uname;
+            msgEl.innerHTML = `Are you sure you want to delete user <strong id="delete-user-display" style="color: var(--text-main); font-family: var(--font-mono);">${esc(nameStr)}</strong>?`;
+        } else {
+            msgEl.innerHTML = `Are you sure you want to permanently delete the <strong>${cleanIds.length} selected users</strong>?`;
+        }
+    }
+    const chk = document.getElementById('delete-user-confirm-checkbox');
+    if (chk) chk.checked = false;
+    toggleDeleteUserConfirmBtn();
     document.getElementById('modal-delete-user-confirm').classList.add('visible');
 }
 
+function confirmDeleteUser(userId, username, fullName) {
+    showDeleteUsersConfirmModal([userId], username, fullName);
+}
+
+function openDeleteSelectedUsersModal() {
+    const ids = Array.from(selectedUserIds);
+    if (ids.length === 0) {
+        showToast('Please select at least one user checkbox to delete', 'warning');
+        return;
+    }
+    showDeleteUsersConfirmModal(ids);
+}
+window.openDeleteSelectedUsersModal = openDeleteSelectedUsersModal;
+
 async function submitDeleteUser() {
-    const userId = parseInt(document.getElementById('delete-user-id').value);
-    if (!userId) {
-        showToast('Invalid user ID', 'error');
+    const chk = document.getElementById('delete-user-confirm-checkbox');
+    if (!chk || !chk.checked) {
+        showToast('Please check the confirmation box before deleting.', 'warning');
+        return;
+    }
+
+    const idsRaw = (document.getElementById('delete-user-ids')?.value || '').trim();
+    const singleId = parseInt(document.getElementById('delete-user-id')?.value || '0', 10);
+    const idsToDelete = idsRaw
+        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 2)
+        : (singleId > 2 ? [singleId] : []);
+
+    if (idsToDelete.length === 0) {
+        showToast('Invalid user selection', 'error');
         return;
     }
 
@@ -3958,26 +5281,36 @@ async function submitDeleteUser() {
     }
 
     try {
-        const res = await fetch('/api/users/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ user_id: userId })
-        });
+        let res;
+        if (idsToDelete.length === 1) {
+            res = await fetch('/api/users/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_id: idsToDelete[0] })
+            });
+        } else {
+            res = await fetch('/api/users/bulk-delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ user_ids: idsToDelete })
+            });
+        }
         const data = await res.json();
         if (data.status === 'success') {
-            showToast(data.message || 'User deleted successfully', 'success');
+            idsToDelete.forEach(id => selectedUserIds.delete(id));
+            showToast(data.message || 'User(s) deleted successfully', 'success');
             closeModal('modal-delete-user-confirm');
-            loadUsers();
+            await loadUsers();
         } else {
-            showToast(data.message || 'Failed to delete user', 'error');
+            showToast(data.message || 'Failed to delete user(s)', 'error');
         }
     } catch (e) {
         showToast('Connection error: ' + e.message, 'error');
     } finally {
         if (btn) {
-            btn.disabled = false;
             btn.textContent = 'Delete User';
         }
+        toggleDeleteUserConfirmBtn();
     }
 }
 
@@ -3991,15 +5324,31 @@ async function submitUserForm() {
     const lastname = document.getElementById('user-form-lastname').value.trim();
     const email = document.getElementById('user-form-email').value.trim();
     const rawPhone = document.getElementById('user-form-phone').value.trim();
-    const phone = rawPhone ? formatMobileNumber(rawPhone) : '';
+    const phoneDigits = rawPhone.replace(/\D/g, '');
+    if (!/^\d{10}$/.test(phoneDigits)) {
+        showToast('Mobile number must be exactly 10 digits', 'error');
+        return;
+    }
+    const phone = phoneDigits;
     const dobDisplayRaw = (document.getElementById('user-form-dob-display')?.value || '').trim();
     const dob = (document.getElementById('user-form-dob')?.value || '').trim() || parseDobDisplayToIso(dobDisplayRaw);
     if (dobDisplayRaw && !dob) {
         showToast('Please enter a valid Date of Birth in DD-MM-YYYY format', 'error');
         return;
     }
+    const dojDisplayRaw = (document.getElementById('user-form-doj-display')?.value || '').trim();
+    const doj = (document.getElementById('user-form-doj')?.value || '').trim() || parseDobDisplayToIso(dojDisplayRaw);
+    if (dojDisplayRaw && !doj) {
+        showToast('Please enter a valid Date of Joining in DD-MM-YYYY format', 'error');
+        return;
+    }
     const suspended = parseInt(document.getElementById('user-form-suspended').value);
     const role = document.getElementById('user-form-role').value;
+    const academic_year = (document.getElementById('user-form-academic-year')?.value || '').trim();
+    if (!academic_year) {
+        showToast('Please select an Academic Year', 'error');
+        return;
+    }
 
     if (isCreate && !password && firstname && dob) {
         password = generateDefaultOfficerPassword(firstname, dob);
@@ -4029,7 +5378,7 @@ async function submitUserForm() {
             const res = await fetch('/api/users/create', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password, firstname, lastname, email, dob, phone, mobile: phone, role, suspended })
+                body: JSON.stringify({ username, password, firstname, lastname, email, dob, doj, academic_year, phone, mobile: phone, role, suspended })
             });
             const data = await res.json();
             if (data.status !== 'success') {
@@ -4038,7 +5387,7 @@ async function submitUserForm() {
             }
             currentUserId = data.data.id;
         } else {
-            const updatePayload = { user_id: currentUserId, firstname, lastname, email, dob, phone, mobile: phone, suspended };
+            const updatePayload = { user_id: currentUserId, firstname, lastname, email, dob, doj, academic_year, phone, mobile: phone, suspended };
             const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
             const isPasswordUnchanged = (originalUser && originalUser.password && password === originalUser.password);
             if (password && password.trim().length > 0 && !isPasswordUnchanged) {
@@ -4067,35 +5416,6 @@ async function submitUserForm() {
             }
         }
 
-        // Process Course Enrolment Assignments (hidden for Institute Admin)
-        if (role !== 'instituteadmin') {
-            const checkedBoxes = Array.from(document.querySelectorAll('.user-course-checkbox:checked')).map(cb => parseInt(cb.value));
-            const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
-            const existingRaw = originalUser ? (originalUser.assigned_courses || originalUser.course_ids || []) : [];
-            const originalCourseIds = existingRaw.map(id => parseInt(id, 10));
-
-            // Courses to add
-            const toAdd = checkedBoxes.filter(cid => !originalCourseIds.includes(cid));
-            // Courses to remove
-            const toRemove = originalCourseIds.filter(cid => !checkedBoxes.includes(cid));
-
-            for (const cid of toAdd) {
-                await fetch(`/api/users/${currentUserId}/courses/assign`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ course_id: cid })
-                });
-            }
-
-            for (const cid of toRemove) {
-                await fetch(`/api/users/${currentUserId}/courses/remove`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ course_id: cid })
-                });
-            }
-        }
-
         showToast(`User ${isCreate ? 'created' : 'updated'} successfully`, 'success');
         closeModal('modal-user-form');
         await Promise.all([loadUsers(), loadCourses()]);
@@ -4107,21 +5427,42 @@ async function submitUserForm() {
 // ============================================================
 // COURSE MANAGEMENT (ADD / DELETE) MODAL HANDLERS
 // ============================================================
-function openAddCourseModal() {
+async function openAddCourseModal() {
     document.getElementById('add-course-fullname').value = '';
     document.getElementById('add-course-shortname').value = '';
     document.getElementById('add-course-summary').value = '';
-    document.getElementById('add-course-category').value = '1';
     document.getElementById('add-course-visible').value = '1';
+
+    if (!courseCategories || courseCategories.length === 0) {
+        await loadCategories();
+    } else {
+        populateCategoryDropdowns();
+    }
+    const catSelect = document.getElementById('add-course-category');
+    if (catSelect && catSelect.options.length > 0) {
+        if (appliedCoursesFilter && appliedCoursesFilter !== 'all' && catSelect.querySelector(`option[value="${CSS.escape ? CSS.escape(appliedCoursesFilter) : appliedCoursesFilter}"]`)) {
+            catSelect.value = appliedCoursesFilter;
+        } else {
+            catSelect.selectedIndex = 0;
+        }
+    }
+
+    await loadCourseAdmins();
+    const adminSelect = document.getElementById('add-course-admin');
+    if (adminSelect) adminSelect.value = '0';
+
     document.getElementById('modal-add-course').classList.add('visible');
 }
 
 async function submitAddCourse() {
     const fullname = document.getElementById('add-course-fullname').value.trim();
     const shortname = document.getElementById('add-course-shortname').value.trim();
-    const category_id = parseInt(document.getElementById('add-course-category').value);
+    const categoryEl = document.getElementById('add-course-category');
+    const category_id = categoryEl ? parseInt(categoryEl.value || '0', 10) : 0;
     const summary = document.getElementById('add-course-summary').value.trim();
-    const visible = parseInt(document.getElementById('add-course-visible').value);
+    const visible = parseInt(document.getElementById('add-course-visible').value, 10);
+    const adminEl = document.getElementById('add-course-admin');
+    const course_admin_id = adminEl ? parseInt(adminEl.value || '0', 10) : 0;
 
     if (!fullname || !shortname) {
         showToast('Course name and short name are required', 'error');
@@ -4132,13 +5473,16 @@ async function submitAddCourse() {
         const res = await fetch('/api/courses/create', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fullname, shortname, category_id, summary, visible })
+            body: JSON.stringify({ fullname, shortname, category_id, summary, visible, course_admin_id })
         });
         const data = await res.json();
         if (data.status === 'success') {
             showToast('Course created successfully', 'success');
             closeModal('modal-add-course');
-            loadCourses();
+            await loadCourses();
+            if (currentUser && currentUser.role === 'instituteadmin' && typeof loadUsers === 'function') {
+                loadUsers();
+            }
         } else {
             showToast(data.message || 'Failed to create course', 'error');
         }
@@ -4199,13 +5543,14 @@ async function loadCourseAdmins() {
 }
 
 function populateCourseAdminDropdown() {
-    const adminSelect = document.getElementById('edit-course-admin');
-    if (!adminSelect) return;
     let html = '<option value="0">Select Course Admin...</option>';
     availableCourseAdmins.forEach(adm => {
         html += `<option value="${adm.id}">${esc(adm.name)} (${esc(adm.username)})</option>`;
     });
-    adminSelect.innerHTML = html;
+    ['add-course-admin', 'edit-course-admin'].forEach(selId => {
+        const adminSelect = document.getElementById(selId);
+        if (adminSelect) adminSelect.innerHTML = html;
+    });
 }
 
 async function openEditCourseModal(preselect) {
@@ -4227,6 +5572,14 @@ async function openEditCourseModal(preselect) {
     document.getElementById('edit-course-shortname').value = c.shortname || '';
     document.getElementById('edit-course-summary').value = c.summary || '';
     document.getElementById('edit-course-visible').value = (c.visible !== undefined && parseInt(c.visible) === 0) ? '0' : '1';
+
+    // Populate and pre-select Course Category
+    populateCategoryDropdowns();
+    const catSelect = document.getElementById('edit-course-category');
+    if (catSelect) {
+        const catVal = c.category || c.category_id;
+        if (catVal) catSelect.value = String(catVal);
+    }
 
     // Populate and pre-select Course Admin
     await loadCourseAdmins();
@@ -4250,6 +5603,8 @@ async function submitEditCourse() {
     const courseId = parseInt(document.getElementById('edit-course-id').value);
     const fullname = document.getElementById('edit-course-fullname').value.trim();
     const shortname = document.getElementById('edit-course-shortname').value.trim();
+    const categoryEl = document.getElementById('edit-course-category');
+    const category_id = categoryEl ? parseInt(categoryEl.value || '0', 10) : 0;
     const summary = document.getElementById('edit-course-summary').value.trim();
     const visible = parseInt(document.getElementById('edit-course-visible').value);
     const adminSelect = document.getElementById('edit-course-admin');
@@ -4272,6 +5627,7 @@ async function submitEditCourse() {
                 course_id: courseId,
                 fullname,
                 shortname,
+                category_id,
                 summary,
                 visible,
                 course_admin_id
@@ -4350,8 +5706,10 @@ function updateBodyScrollState() {
         document.querySelector('.commander-modal-overlay[style*="display:flex"]')
     );
     if (isAnyModalOpen) {
+        document.documentElement.style.overflowY = 'hidden';
         document.body.style.overflow = 'hidden';
     } else {
+        document.documentElement.style.overflowY = '';
         document.body.style.overflow = '';
     }
 }
@@ -4365,8 +5723,9 @@ function openModal(id) {
 }
 
 function closeModal(id) {
-    if (id === 'modal-user-form' && typeof closeDobCalendar === 'function') {
-        closeDobCalendar();
+    if (id === 'modal-user-form') {
+        if (typeof closeDobCalendar === 'function') closeDobCalendar();
+        if (typeof closeFieldInfoPopover === 'function') closeFieldInfoPopover();
     }
     const modal = document.getElementById(id);
     if (modal) modal.classList.remove('visible');
@@ -4394,11 +5753,14 @@ document.querySelectorAll('.modal-overlay, .commander-modal-overlay').forEach(ov
 // ============================================================
 // TOAST
 // ============================================================
+let toastHideTimer = null;
 function showToast(msg, type) {
     const toast = document.getElementById('toast');
+    if (!toast) return;
     toast.textContent = msg;
-    toast.className = 'toast ' + type + ' visible';
-    setTimeout(() => toast.classList.remove('visible'), 3500);
+    toast.className = 'toast ' + (type || 'info') + ' visible';
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    toastHideTimer = setTimeout(() => toast.classList.remove('visible'), 3500);
 }
 
 // ============================================================

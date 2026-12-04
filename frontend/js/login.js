@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
         themeBtn.onclick = toggleTheme;
     }
 
-    const savedTheme = localStorage.getItem('dronacharya_theme') || localStorage.getItem('ekalavya_theme') || 'dark';
+    const savedTheme = localStorage.getItem('dronacharya_theme') || localStorage.getItem('ekalavya_theme') || 'light';
     document.documentElement.setAttribute('data-theme', savedTheme);
     updateThemeLabel(savedTheme);
 
@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
         _themeToggling = true;
         setTimeout(() => { _themeToggling = false; }, 200);
 
-        const current = document.documentElement.getAttribute('data-theme') || 'dark';
+        const current = document.documentElement.getAttribute('data-theme') || 'light';
         const next = current === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
         localStorage.setItem('dronacharya_theme', next);

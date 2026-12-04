@@ -140,7 +140,7 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
                 FROM mdl_role_assignments ra
                 JOIN mdl_role r ON r.id = ra.roleid
                 LEFT JOIN mdl_context ctx ON ctx.id = ra.contextid
-                WHERE ra.userid = ? AND r.shortname = 'courseadmin'
+                WHERE ra.userid = ? AND r.shortname IN ('courseadmin', 'editingteacher', 'teacher')
             ");
             $rStmt2->bind_param('i', $userId);
             $rStmt2->execute();
@@ -156,15 +156,19 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
         }
     }
 
-    // Resolve enrolled courses
+    // Resolve enrolled courses (only active courses for students)
     $enrolledCourses = [];
-    $enrolStmt = $mysqli->prepare("
+    $enrolSql = "
         SELECT c.id, c.shortname, c.fullname
         FROM mdl_user_enrolments ue
         JOIN mdl_enrol e ON e.id = ue.enrolid
         JOIN mdl_course c ON c.id = e.courseid
         WHERE ue.userid = ? AND c.id > 1 AND ue.status = 0
-    ");
+    ";
+    if ($role === 'student') {
+        $enrolSql .= " AND c.visible = 1";
+    }
+    $enrolStmt = $mysqli->prepare($enrolSql);
     $enrolStmt->bind_param('i', $userId);
     $enrolStmt->execute();
     $enrolRes = $enrolStmt->get_result();
@@ -252,7 +256,7 @@ function require_course_access(mysqli $mysqli, array $currentUser, int $courseId
     if (!function_exists('can_user_access_course')) {
         require_once __DIR__ . '/index.php';
     }
-    $requireEdit = in_array($action, ['edit', 'manage', 'delete', 'upload']);
+    $requireEdit = in_array($action, ['edit', 'manage', 'delete', 'upload', '1', 'true'], true);
     if (!can_user_access_course($mysqli, $currentUser, $courseId, $requireEdit)) {
         http_response_code(403);
         echo json_encode(['status' => 'error', 'message' => "Access denied. You do not have permission to {$action} this course."]);

@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Portal | Dronacharya LMS - Officers Training College</title>
     <meta name="description" content="Dronacharya LMS Officer Portal - Role-based access to courses, classroom, and administration.">
-    <link rel="stylesheet" href="css/style.css?v=20261201_v56">
-    <link rel="stylesheet" href="css/wifi-guard.css?v=20261201_v56">
+    <link rel="stylesheet" href="css/style.css?v=20261204_v91">
+    <link rel="stylesheet" href="css/wifi-guard.css?v=20261204_v91">
     <style>
         /* Bulk Upload Modal High-Contrast Light Theme Direct Rules */
         [data-theme="light"] .bulk-format-box,
@@ -833,7 +833,7 @@
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         .spin-icon { animation: spin 1s linear infinite; }
 
-        /* Toast notification */
+        /* Toast notification (Consistent Red/Green validation & status standard) */
         .toast {
             position: fixed;
             bottom: 2rem;
@@ -842,15 +842,20 @@
             border-radius: 10px;
             font-size: 0.88rem;
             font-weight: 600;
-            color: #fff;
-            z-index: 3000;
+            color: #ffffff;
+            z-index: 99999;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.28);
             transform: translateY(100px);
             opacity: 0;
+            pointer-events: none;
             transition: 0.3s ease;
         }
         .toast.visible { transform: translateY(0); opacity: 1; }
-        .toast.success { background: #10b981; }
-        .toast.error { background: #ef4444; }
+        .toast.success { background: #16a34a; border: 1px solid #15803d; color: #ffffff; }
+        .toast.error,
+        .toast.warning,
+        .toast.danger { background: #dc2626; border: 1px solid #b91c1c; color: #ffffff; font-weight: 600; }
+        .toast.info { background: #2563eb; border: 1px solid #1d4ed8; color: #ffffff; }
 
         /* ============================================================
            OTC HISTORY COMPONENT (Heritage & Institutional Overview)
@@ -2991,6 +2996,8 @@
             border: 1px solid rgba(212, 175, 55, 0.4);
             color: #ffffff;
             padding: 0.35rem 0.75rem;
+            min-width: 82px;
+            justify-content: center;
             border-radius: 20px;
             cursor: pointer;
             display: inline-flex;
@@ -3116,7 +3123,7 @@
             background: #a32238 !important;
         }
         [data-theme="light"] .btn-download-template svg {
-            color: #ffffff !important;
+            color: currentColor !important;
         }
 
         .btn-template-pill {
@@ -3331,7 +3338,7 @@
             <button class="login-theme-toggle" id="theme-toggle-btn" title="Switch Theme (Dark / Light)">
                 <svg class="icon-sun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
                 <svg class="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-                <span id="theme-label-text">Light</span>
+                <span id="theme-label-text">Dark</span>
             </button>
 
             <div class="settings-dropdown-wrapper">
@@ -3355,8 +3362,8 @@
                     
                     <div class="menu-divider"></div>
 
-                    <div class="menu-section">
-                        <button class="menu-item" onclick="switchTab('courses'); closeSettingsMenu();">
+                    <div class="menu-section" id="menu-section-setup">
+                        <button class="menu-item" id="menu-item-course-setup" onclick="switchTab('courses'); closeSettingsMenu();">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
                             <span>Course Setup</span>
                         </button>
@@ -3364,13 +3371,17 @@
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></svg>
                             <span>Add Course Category</span>
                         </button>
+                        <button class="menu-item menu-admin-only" id="menu-item-academic-year" onclick="openAddAcademicYearModal(); closeSettingsMenu();" style="display:none;">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                            <span>Academic Year</span>
+                        </button>
                         <button class="menu-item menu-admin-only" id="menu-item-wifi-security" onclick="openWifiSecurityModal(); closeSettingsMenu();" style="display:none;">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
                             <span>Wi-Fi Air-Gap Security</span>
                         </button>
                     </div>
 
-                    <div class="menu-divider"></div>
+                    <div class="menu-divider" id="menu-divider-setup"></div>
 
                     <button class="menu-item logout" onclick="logout()">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
@@ -3527,7 +3538,7 @@
                             VISION
                         </div>
                         <p class="directive-text">
-                            <strong>1.</strong> To be the Centre of Excellence in Military Medicine
+                            To be the Centre of Excellence in Military Medicine
                         </p>
                     </div>
 
@@ -3537,7 +3548,7 @@
                             MISSION
                         </div>
                         <p class="directive-text">
-                            <strong>1.</strong> To create an environment conducive for achieving highest standards of training, formulation of Medical Tactical Doctrine, intellectual stimulation for research as the cradle of Combat Medical Support and Military Medicine to support Armed Forces in full spectrum of operations
+                            To create an environment conducive for achieving highest standards of training, formulation of Medical Tactical Doctrine, intellectual stimulation for research as the cradle of Combat Medical Support and Military Medicine to support Armed Forces in full spectrum of operations
                         </p>
                     </div>
                 </div>
@@ -3801,6 +3812,7 @@
             <!-- Video Player Theater Section (Hidden by default; launches dynamically when a PPT is clicked) -->
             <div id="classroom-video-theater-wrapper" style="display: none; margin-bottom: 1.5rem;">
                 <div class="classroom-layout" id="classroom-theater-layout">
+                    <div style="display: flex; flex-direction: column; gap: 0.9rem; min-width: 0;">
                     <div class="media-player-container" id="classroom-media-player">
                         <div class="video-screen" id="classroom-video-screen" tabindex="0" title="Click to Play/Pause • Double-click left/right to seek 10s">
                             <video id="classroom-html5-video" playsinline preload="metadata" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: contain; z-index: 3; display: none; background: #000;"></video>
@@ -3899,6 +3911,31 @@
                         </div>
                     </div>
 
+                    <!-- Attached File Bar Below Video Player (View & Download) -->
+                    <div id="classroom-theater-attachment-bar" class="classroom-attachment-bar" style="display: none;">
+                        <div style="display: flex; align-items: center; gap: 0.65rem; min-width: 0; flex: 1;">
+                            <div style="width: 36px; height: 36px; border-radius: 8px; background: rgba(212, 175, 55, 0.14); border: 1px solid rgba(212, 175, 55, 0.3); color: var(--gold-light); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+                            </div>
+                            <div style="min-width: 0;">
+                                <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.45px; font-weight: 700; color: var(--text-muted);">Attach File</div>
+                                <div id="theater-attached-filename" style="font-size: 0.9rem; font-weight: 600; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">-</div>
+                                <div id="theater-attached-meta" style="font-size: 0.75rem; color: var(--text-muted);"></div>
+                            </div>
+                        </div>
+                        <div id="theater-attached-actions" style="display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;">
+                            <button type="button" class="btn-admin is-disabled" id="btn-theater-view-file" disabled onclick="viewActiveChapterFile()" style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.42rem 0.85rem; font-size: 0.8rem; font-weight: 600; background: var(--bg-main); border: 1px solid var(--border-subtle); color: var(--text-main); border-radius: 6px; cursor: pointer;">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                <span>View</span>
+                            </button>
+                            <button type="button" class="btn-admin gold is-disabled" id="btn-theater-download-file" disabled onclick="downloadActiveChapterFile(event)" style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.42rem 0.85rem; font-size: 0.8rem; font-weight: 600;">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                                <span>Download</span>
+                            </button>
+                        </div>
+                    </div>
+                    </div>
+
                     <aside class="modules-sidebar" id="classroom-modules-sidebar">
                         <div class="sidebar-header">
                             <h3 class="sidebar-title" id="classroom-sidebar-title">Course Playlist &amp; Chapters</h3>
@@ -3920,7 +3957,11 @@
                     </div>
                     <div style="display: flex; align-items: center; gap: 0.75rem;">
                         <span id="classroom-ppt-count-badge" class="ppt-count-badge" style="display: none;"></span>
-                        <div id="classroom-add-ppt-inline-wrapper" style="display:none;">
+                        <div id="classroom-add-ppt-inline-wrapper" style="display:none; align-items: center; gap: 0.5rem;">
+                            <button type="button" class="btn-admin" id="btn-delete-selected-chapters" onclick="openDeleteSelectedChaptersModal()" style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.85rem; font-size: 0.8rem; font-weight: 600; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; cursor: pointer; opacity: 0.55;">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                <span>Delete</span>
+                            </button>
                             <button class="btn-admin gold" onclick="openAddPptModal()" style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.85rem; font-size: 0.8rem; font-weight: 600;">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                 <span>Add</span>
@@ -3938,12 +3979,12 @@
 
         <!-- ========== USERS TAB (Institute Admin only) ========== -->
         <section id="tab-users" class="tab-pane">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; flex-wrap: wrap; gap: 0.75rem;">
                 <div>
-                    <h2 style="font-size: 1.35rem; font-weight: 700; margin-bottom: 0;">User & Batch Management</h2>
+                    <h2 style="font-size: 1.35rem; font-weight: 700; margin-bottom: 0;">User &amp; Batch Management</h2>
                 </div>
                 <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;">
-                    <button class="btn-admin gold" id="btn-bulk-user-upload" onclick="openBulkUserModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-weight: 600; border: 1.5px solid var(--border-subtle, rgba(255, 255, 255, 0.22)); border-radius: 8px;">
+                    <button class="btn-admin gold" id="btn-bulk-user-upload" onclick="openBulkUserModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; height: 36px; padding: 0 1rem; font-weight: 600; border: 1.5px solid var(--border-subtle, rgba(255, 255, 255, 0.22)); border-radius: 8px; box-sizing: border-box;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                             <polyline points="17 8 12 3 7 8"></polyline>
@@ -3951,20 +3992,106 @@
                         </svg>
                         <span>Bulk Upload</span>
                     </button>
-                    <button class="btn-admin gold" id="btn-add-new-user" onclick="openCreateUserModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1rem; font-weight: 600; border: 1.5px solid var(--border-subtle, rgba(255, 255, 255, 0.22)); border-radius: 8px;">
+                    <button class="btn-admin gold" id="btn-add-new-user" onclick="openCreateUserModal()" style="display: inline-flex; align-items: center; gap: 0.45rem; height: 36px; padding: 0 1rem; font-weight: 600; border: 1.5px solid var(--border-subtle, rgba(255, 255, 255, 0.22)); border-radius: 8px; box-sizing: border-box;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="17" y1="11" x2="23" y2="11"></line></svg>
                         <span>Add New User</span>
                     </button>
                 </div>
             </div>
+
+            <!-- User Management Advance Multi-Select Filter & Quick Action -->
+            <div class="courses-filter-bar" style="margin-bottom: 0.75rem; align-items: center; justify-content: space-between; gap: 0.75rem;">
+                <div class="courses-filter-group" style="flex-wrap: wrap; align-items: center; gap: 0.75rem;">
+                    <div class="courses-filter-col">
+                        <div class="courses-filter-controls">
+                            <div class="multi-filter-wrapper" id="users-unified-filter-wrapper">
+                                <button type="button" class="multi-filter-trigger" id="users-unified-filter-btn" onclick="toggleUsersFilterDropdown(event)" aria-haspopup="true" aria-expanded="false" style="height: 36px; box-sizing: border-box;">
+                                    <span class="multi-filter-trigger-text" id="users-unified-filter-label">Advance</span>
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                </button>
+                                <div class="multi-filter-menu" id="users-unified-filter-menu" style="display: none;" onclick="event.stopPropagation()">
+                                    <div class="multi-filter-section-title">Role</div>
+                                    <label class="multi-filter-option">
+                                        <input type="checkbox" class="users-filter-chk-role" value="student" onchange="onUsersFilterCheckboxChange()">
+                                        <span>Student Officer</span>
+                                    </label>
+                                    <label class="multi-filter-option">
+                                        <input type="checkbox" class="users-filter-chk-role" value="courseadmin" onchange="onUsersFilterCheckboxChange()">
+                                        <span>Course Admin</span>
+                                    </label>
+                                    <label class="multi-filter-option">
+                                        <input type="checkbox" class="users-filter-chk-role" value="instituteadmin" onchange="onUsersFilterCheckboxChange()">
+                                        <span>Institute Admin</span>
+                                    </label>
+
+                                    <div class="multi-filter-divider"></div>
+                                    <div class="multi-filter-section-title">Status</div>
+                                    <label class="multi-filter-option">
+                                        <input type="checkbox" class="users-filter-chk-status" value="0" onchange="onUsersFilterCheckboxChange()">
+                                        <span>Active</span>
+                                    </label>
+                                    <label class="multi-filter-option">
+                                        <input type="checkbox" class="users-filter-chk-status" value="1" onchange="onUsersFilterCheckboxChange()">
+                                        <span>Deactive</span>
+                                    </label>
+
+                                    <div class="multi-filter-divider"></div>
+                                    <div class="multi-filter-section-title">Academic Year</div>
+                                    <div id="users-filter-ay-options">
+                                        <!-- Dynamically populated by JS -->
+                                    </div>
+
+                                    <div class="multi-filter-footer">
+                                        <button type="button" class="multi-filter-link-btn" onclick="resetUsersFilter()">Clear all</button>
+                                        <button type="button" class="btn-filter-apply" style="padding: 0.3rem 0.75rem; font-size: 0.78rem;" onclick="closeUsersFilterDropdown()">Done</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-remove-filters" id="btn-remove-users-filters" onclick="resetUsersFilter()" style="display: none; align-self: center;" title="Clear all user filters">
+                        Remove filters
+                    </button>
+                </div>
+
+                <div class="courses-filter-col" style="flex-direction: row; align-items: center; gap: 0.6rem;">
+                    <span class="courses-filter-label" style="white-space: nowrap;">Quick Action</span>
+                    <div class="users-bulk-controls">
+                        <select id="users-bulk-status-select" class="users-bulk-select" aria-label="Bulk Status Action">
+                            <option value="0">Active</option>
+                            <option value="1">Deactive</option>
+                        </select>
+                        <button type="button" class="users-bulk-btn is-idle" id="btn-bulk-status-users" onclick="applyBulkUserStatus()" disabled>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                            <span>Update Status</span>
+                        </button>
+                        <button type="button" class="users-bulk-btn danger is-idle" id="btn-delete-selected-users" onclick="openDeleteSelectedUsersModal()" disabled>
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                            <span>Delete</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
             <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 12px; overflow-x: auto;">
                 <table class="users-table" id="users-table">
                     <thead>
                         <tr>
-                            <th>Username</th>
-                            <th>Name</th>
+                            <th style="width: 40px; text-align: center;">
+                                <input type="checkbox" id="users-select-all" class="chapter-checkbox" onchange="toggleAllUserCheckboxes(this.checked)" title="Select all users on this page" aria-label="Select all users">
+                            </th>
+                            <th class="th-sortable" id="th-users-sort-username" onclick="toggleUsersSort('username')" title="Sort by Username">
+                                <span>Username</span><span class="sort-indicator" id="users-sort-icon-username">&#8645;</span>
+                            </th>
+                            <th class="th-sortable" id="th-users-sort-name" onclick="toggleUsersSort('name')" title="Sort by Name">
+                                <span>Name</span><span class="sort-indicator" id="users-sort-icon-name">&#8645;</span>
+                            </th>
                             <th>Email</th>
-                            <th>DOB</th>
+                            <th class="th-sortable" id="th-users-sort-dob" onclick="toggleUsersSort('dob')" title="Sort by DOB">
+                                <span>DOB</span><span class="sort-indicator" id="users-sort-icon-dob">&#8645;</span>
+                            </th>
+                            <th>Joining Date</th>
+                            <th>Academic Year</th>
                             <th>Mobile</th>
                             <th>Role</th>
                             <th>Status</th>
@@ -3972,7 +4099,7 @@
                         </tr>
                     </thead>
                     <tbody id="users-table-body">
-                        <tr><td colspan="8" style="text-align:center; color: var(--text-muted); padding: 2rem;">Loading registered users...</td></tr>
+                        <tr><td colspan="11" style="text-align:center; color: var(--text-muted); padding: 2rem;">Loading registered users...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -4019,16 +4146,22 @@
                 </div>
             </div>
 
-            <div class="modal-form-group">
-                <label for="edit-course-admin">Course Admin</label>
-                <select id="edit-course-admin">
-                    <option value="0">Select Course Admin...</option>
-                </select>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                <div class="modal-form-group">
+                    <label for="edit-course-category">Course Category</label>
+                    <select id="edit-course-category"></select>
+                </div>
+                <div class="modal-form-group">
+                    <label for="edit-course-admin">Course Admin</label>
+                    <select id="edit-course-admin">
+                        <option value="0">Select Course Admin...</option>
+                    </select>
+                </div>
             </div>
 
             <div class="modal-form-group">
                 <label for="edit-course-summary">Description</label>
-                <textarea id="edit-course-summary" rows="3" placeholder="Course description..."></textarea>
+                <textarea id="edit-course-summary" rows="3" placeholder="Provide course objectives and curriculum overview..."></textarea>
             </div>
 
             <div class="modal-actions" style="margin-top: 1.5rem; justify-content: flex-end;">
@@ -4036,8 +4169,8 @@
                     <button type="button" class="btn-icon-danger" id="btn-edit-course-delete-icon" onclick="handleDeleteFromEditModal()" title="Delete Course" aria-label="Delete Course" style="width: 38px; height: 38px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: rgba(239, 68, 68, 0.12); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; cursor: pointer; flex: 0 0 auto;">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
-                    <button type="button" class="btn-modal cancel" onclick="closeModal('modal-edit-course')">Cancel</button>
-                    <button type="button" class="btn-modal primary" onclick="submitEditCourse()">Save Changes</button>
+                    <button type="button" class="btn-modal cancel" style="flex: 0 0 auto; min-width: 100px; padding: 0.7rem 1.25rem;" onclick="closeModal('modal-edit-course')">Cancel</button>
+                    <button type="button" class="btn-modal primary" style="flex: 0 0 auto; min-width: 135px; padding: 0.7rem 1.35rem;" onclick="submitEditCourse()">Save Changes</button>
                 </div>
             </div>
         </div>
@@ -4086,12 +4219,17 @@
             
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
                 <div class="modal-form-group">
-                    <label>Username *</label>
+                    <label class="field-label-row" for="user-form-username">
+                        <span>Username *</span>
+                    </label>
                     <input type="text" id="user-form-username" placeholder="e.g. AMC005" autocomplete="off">
                     <div id="user-err-username" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.2rem;"></div>
                 </div>
                 <div class="modal-form-group">
-                    <label>Password *</label>
+                    <label class="field-label-row" for="user-form-password">
+                        <span>Password *</span>
+                        <button type="button" id="user-info-btn-password" class="field-info-btn" tabindex="-1" data-info-title="Password" data-info="Auto generated or formatted as NameFirst4letters@DDMM of DOB" aria-label="Password validation rules">i</button>
+                    </label>
                     <div class="modal-password-wrapper">
                         <input type="password" id="user-form-password" placeholder="••••••••" autocomplete="new-password">
                         <button type="button" id="btn-toggle-user-password" class="modal-password-toggle-btn" onclick="toggleUserFormPassword()" aria-label="Toggle password visibility" title="Show password" tabindex="-1">
@@ -4110,12 +4248,16 @@
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; margin-top: 0.2rem;">
                 <div class="modal-form-group">
-                    <label>First Name *</label>
+                    <label class="field-label-row" for="user-form-firstname">
+                        <span>First Name *</span>
+                    </label>
                     <input type="text" id="user-form-firstname" placeholder="e.g. Officer">
                     <div id="user-err-firstname" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.2rem;"></div>
                 </div>
                 <div class="modal-form-group">
-                    <label>Last Name / Rank *</label>
+                    <label class="field-label-row" for="user-form-lastname">
+                        <span>Last Name / Rank *</span>
+                    </label>
                     <input type="text" id="user-form-lastname" placeholder="e.g. Sharma">
                     <div id="user-err-lastname" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.2rem;"></div>
                 </div>
@@ -4123,39 +4265,65 @@
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
                 <div class="modal-form-group">
-                    <label>Official Email *</label>
+                    <label class="field-label-row" for="user-form-email">
+                        <span>Official Email *</span>
+                        <button type="button" id="user-info-btn-email" class="field-info-btn" tabindex="-1" data-info-title="Official Email" data-info="Email must contain '@' and a valid domain" aria-label="Official Email validation rules">i</button>
+                    </label>
                     <input type="email" id="user-form-email" placeholder="officer@amc.gov.in">
                     <div id="user-err-email" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.2rem;"></div>
                 </div>
                 <div class="modal-form-group">
-                    <label>Mobile Number *</label>
-                    <input type="text" id="user-form-phone" placeholder="+91 94150 12001">
+                    <label class="field-label-row" for="user-form-phone">
+                        <span>Mobile Number *</span>
+                        <button type="button" id="user-info-btn-phone" class="field-info-btn" tabindex="-1" data-info-title="Mobile Number" data-info="Enter Valid 10 digit mobile number" aria-label="Mobile Number validation rules">i</button>
+                    </label>
+                    <input type="text" id="user-form-phone" placeholder="9415012001" maxlength="10" inputmode="numeric" autocomplete="off">
                     <div id="user-err-phone" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.2rem;"></div>
-                </div>
-            </div>
-
-            <div class="modal-form-group">
-                <label for="user-form-dob-display">Date of Birth (DOB)</label>
-                <div class="dob-picker-wrapper" id="dob-picker-wrapper">
-                    <input type="hidden" id="user-form-dob" value="">
-                    <input type="text" id="user-form-dob-display" placeholder="DD-MM-YYYY" maxlength="10" autocomplete="off" inputmode="numeric">
-                    <button type="button" id="btn-toggle-dob-calendar" class="dob-calendar-btn" onclick="toggleDobCalendar(event)" title="Select Date of Birth" aria-label="Open calendar">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                    </button>
                 </div>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
                 <div class="modal-form-group">
-                    <label>Status *</label>
+                    <label class="field-label-row" for="user-form-dob-display">
+                        <span>Date of Birth (DOB)</span>
+                    </label>
+                    <div class="dob-picker-wrapper" id="dob-picker-wrapper">
+                        <input type="hidden" id="user-form-dob" value="">
+                        <input type="text" id="user-form-dob-display" placeholder="DD-MM-YYYY" maxlength="10" autocomplete="off" inputmode="numeric">
+                        <button type="button" id="btn-toggle-dob-calendar" class="dob-calendar-btn" tabindex="-1" onclick="toggleDobCalendar(event, 'dob')" title="Select Date of Birth" aria-label="Open Date of Birth calendar">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                        </button>
+                    </div>
+                </div>
+                <div class="modal-form-group">
+                    <label class="field-label-row" for="user-form-doj-display">
+                        <span>Date of Joining</span>
+                    </label>
+                    <div class="dob-picker-wrapper" id="doj-picker-wrapper">
+                        <input type="hidden" id="user-form-doj" value="">
+                        <input type="text" id="user-form-doj-display" placeholder="DD-MM-YYYY" maxlength="10" autocomplete="off" inputmode="numeric">
+                        <button type="button" id="btn-toggle-doj-calendar" class="dob-calendar-btn" tabindex="-1" onclick="toggleDobCalendar(event, 'doj')" title="Select Date of Joining" aria-label="Open Date of Joining calendar">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                <div class="modal-form-group">
+                    <label class="field-label-row" for="user-form-suspended">
+                        <span>Status *</span>
+                    </label>
                     <select id="user-form-suspended">
                         <option value="0">Active</option>
                         <option value="1">Deactive</option>
                     </select>
                 </div>
                 <div class="modal-form-group">
-                    <label>Role *</label>
-                    <select id="user-form-role" onchange="toggleUserCoursesFieldByRole()">
+                    <label class="field-label-row" for="user-form-role">
+                        <span>Role *</span>
+                    </label>
+                    <select id="user-form-role">
                         <option value="student">Student Officer</option>
                         <option value="courseadmin">Course Admin</option>
                         <option value="instituteadmin">Institute Admin</option>
@@ -4163,14 +4331,13 @@
                 </div>
             </div>
 
-            <div class="modal-form-group" id="user-form-courses-group">
-                <label style="margin-bottom: 0.5rem; display: flex; justify-content: space-between; align-items: center; font-weight: 600;">
-                    <span>Assigned Courses *</span>
+            <div class="modal-form-group">
+                <label class="field-label-row" for="user-form-academic-year">
+                    <span>Academic Year *</span>
                 </label>
-                <div id="user-form-courses-container" class="form-courses-checklist" style="background: var(--bg-main); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0.75rem; max-height: 160px; overflow-y: auto;">
-                    <!-- Rendered by JS -->
-                </div>
-                <div id="user-err-courses" style="display: none; color: #f87171; font-size: 0.7rem; margin-top: 0.35rem;"></div>
+                <select id="user-form-academic-year">
+                    <option value="">Select Academic Year...</option>
+                </select>
             </div>
 
             <div class="modal-actions" style="display: flex; justify-content: flex-end; align-items: center; gap: 0.75rem; margin-top: 1.5rem;">
@@ -4184,11 +4351,11 @@
 
     <!-- MODAL: Bulk User Upload (CSV / Excel) -->
     <div class="modal-overlay" id="modal-bulk-user-upload">
-        <div class="modal-box bulk-user-modal-box" style="max-width: 680px; max-height: 90vh; overflow-y: auto;">
+        <div class="modal-box bulk-user-modal-box" style="max-width: 760px; max-height: 90vh; overflow-y: auto;">
             <button type="button" class="modal-close-btn" onclick="closeModal('modal-bulk-user-upload')" title="Close (Esc)" aria-label="Close">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
-            <h2 style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem;">
+            <h2 style="display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.35rem;">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color: var(--gold-light);">
                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                     <polyline points="17 8 12 3 7 8"></polyline>
@@ -4196,10 +4363,13 @@
                 </svg>
                 Bulk Upload Users
             </h2>
+            <p class="modal-desc" style="font-size: 0.83rem; color: var(--text-muted); margin-bottom: 1rem;">
+                Upload a CSV or Excel (.xlsx) file matching the sample template to import multiple user accounts.
+            </p>
 
             <!-- Template Download Button -->
-            <div style="display: flex; justify-content: flex-end; margin-bottom: 1rem;">
-                <button type="button" onclick="downloadSampleUserTemplate()" class="btn-download-template" title="Download formatted template with comments & instructions">
+            <div style="display: flex; justify-content: center; align-items: center; margin-bottom: 1rem; gap: 0.5rem; flex-wrap: wrap;">
+                <button type="button" onclick="downloadSampleUserTemplate()" class="btn-download-template" title="Download formatted template with comments &amp; instructions">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                     <span class="btn-download-template-text">Download Sample Template (.XLSX)</span>
                     <span class="btn-download-template-badge">Notes &amp; Dropdowns</span>
@@ -4217,38 +4387,40 @@
                         <line x1="9" y1="15" x2="15" y2="15"></line>
                     </svg>
                     <div class="bulk-dropzone-title">Choose or Drag &amp; Drop CSV / Excel File</div>
+                    <div class="bulk-dropzone-sub">Supported formats: .xlsx, .xls, .csv, .tsv (max 15 MB)</div>
                 </div>
                 <div id="bulk-file-info" style="display: none; align-items: center; justify-content: center; gap: 0.75rem; flex-wrap: wrap;">
-                    <span class="badge" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); padding: 0.4rem 0.8rem; font-size: 0.85rem; font-weight: 600;" id="bulk-file-name-display">
+                    <span class="bulk-file-chip" id="bulk-file-name-display">
                         filename.csv
                     </span>
-                    <button type="button" class="btn-admin" style="font-size: 0.75rem; padding: 0.3rem 0.6rem;" onclick="event.stopPropagation(); resetBulkFileInput();">Change File</button>
+                    <button type="button" class="btn-admin" style="font-size: 0.78rem; padding: 0.35rem 0.75rem; border-radius: 6px;" onclick="event.stopPropagation(); resetBulkFileInput();">Change File</button>
                 </div>
             </div>
 
             <!-- Preview Card -->
             <div id="bulk-preview-container" style="display: none; margin-bottom: 1.25rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; flex-wrap: wrap;">
                     <span style="font-size: 0.82rem; font-weight: 700; color: var(--text-main);" id="bulk-preview-summary">
                         Parsed 0 rows
                     </span>
-                    <span style="font-size: 0.75rem; color: var(--text-muted);">Sample rows preview:</span>
+                    <span id="bulk-preview-count-label" style="font-size: 0.75rem; color: var(--text-muted);">Preview records:</span>
                 </div>
-                <div style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 8px; overflow-x: auto; max-height: 180px;">
-                    <table style="width: 100%; border-collapse: collapse; font-size: 0.78rem;" id="bulk-preview-table">
-                        <thead id="bulk-preview-thead" style="background: rgba(255,255,255,0.04); text-align: left;"></thead>
+                <div class="bulk-preview-table-wrap">
+                    <table class="bulk-preview-table" id="bulk-preview-table">
+                        <thead id="bulk-preview-thead"></thead>
                         <tbody id="bulk-preview-tbody"></tbody>
                     </table>
                 </div>
+                <div id="bulk-preview-pagination" style="display: none; justify-content: space-between; align-items: center; gap: 0.75rem; margin-top: 0.6rem; flex-wrap: wrap; font-size: 0.78rem; color: var(--text-muted);"></div>
             </div>
 
             <!-- Progress / Status indicator -->
-            <div id="bulk-upload-status" style="display: none; padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1.25rem; font-size: 0.84rem;"></div>
+            <div id="bulk-upload-status" class="bulk-status-box" style="display: none;"></div>
 
             <!-- Modal Action Buttons -->
-            <div class="modal-actions" style="display: flex; gap: 0.85rem; align-items: center; justify-content: center; width: 100%; margin-top: 1.5rem;">
-                <button type="button" class="btn-modal cancel" id="btn-cancel-bulk-upload" onclick="closeModal('modal-bulk-user-upload')" style="flex: 1; display: inline-flex; align-items: center; justify-content: center; text-align: center; font-weight: 600; padding: 0.75rem; border-radius: 8px;">Cancel</button>
-                <button type="button" class="btn-modal primary" id="btn-submit-bulk-upload" onclick="handleBulkActionClick()" disabled style="display: none; flex: 1; align-items: center; justify-content: center; text-align: center; gap: 0.5rem; font-weight: 700; padding: 0.75rem; border-radius: 8px;" data-state="import">
+            <div class="modal-actions" style="display: flex; gap: 0.85rem; align-items: center; justify-content: flex-end; width: 100%; margin-top: 1.5rem;">
+                <button type="button" class="btn-modal cancel" id="btn-cancel-bulk-upload" onclick="closeModal('modal-bulk-user-upload')" style="min-width: 110px; height: 40px; display: inline-flex; align-items: center; justify-content: center; text-align: center; font-weight: 600; padding: 0 1.25rem; border-radius: 8px;">Cancel</button>
+                <button type="button" class="btn-modal primary" id="btn-submit-bulk-upload" onclick="handleBulkActionClick()" disabled style="display: none; min-width: 150px; height: 40px; align-items: center; justify-content: center; text-align: center; gap: 0.5rem; font-weight: 700; padding: 0 1.35rem; border-radius: 8px;" data-state="import">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                     <span>Import Users</span>
                 </button>
@@ -4310,48 +4482,117 @@
         </div>
     </div>
 
-    <!-- MODAL: Add Course -->
-    <div class="modal-overlay" id="modal-add-course">
-        <div class="modal-box">
-            <button type="button" class="modal-close-btn" onclick="closeModal('modal-add-course')" title="Close (Esc)" aria-label="Close">
+    <!-- MODAL: Academic Year -->
+    <div class="modal-overlay" id="modal-add-academic-year">
+        <div class="modal-box" style="max-width: 520px;">
+            <button type="button" class="modal-close-btn" onclick="closeModal('modal-add-academic-year')" title="Close (Esc)" aria-label="Close">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
             <h2 style="display: flex; align-items: center; gap: 0.5rem;">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
-                Add New Course
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color: var(--gold-light);"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+                Academic Year
             </h2>
+            <p style="font-size: 0.83rem; color: var(--text-muted); margin-bottom: 1.25rem;">
+                Create and manage academic years / training sessions for user batch allocation.
+            </p>
             <div class="modal-form-group">
-                <label>Course Full Name *</label>
+                <label for="add-academic-year-name">Academic Year *</label>
+                <input type="text" id="add-academic-year-name" placeholder="e.g. 2025-2026" autocomplete="off">
+            </div>
+            <div class="modal-form-group" style="margin-top: 1rem;">
+                <label>Manage Academic Year</label>
+                <div id="manage-academic-years-list" style="background: var(--bg-main); border: 1px solid var(--border-subtle); border-radius: 8px; padding: 0.35rem 0.65rem; max-height: 185px; overflow-y: auto;">
+                    <!-- Dynamically populated by JS -->
+                </div>
+            </div>
+            <div class="modal-actions" style="margin-top: 1.5rem;">
+                <button type="button" class="btn-modal cancel" onclick="closeModal('modal-add-academic-year')">Cancel</button>
+                <button type="button" class="btn-modal primary" id="btn-submit-add-academic-year" onclick="submitAddAcademicYear()">Create Academic Year</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Delete Academic Year Confirm -->
+    <div class="modal-overlay" id="modal-delete-academic-year-confirm">
+        <div class="modal-box" style="max-width: 440px;">
+            <button type="button" class="modal-close-btn" onclick="closeModal('modal-delete-academic-year-confirm')" title="Close (Esc)" aria-label="Close">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            </button>
+            <h2 style="display: flex; align-items: center; gap: 0.5rem; color: #ef4444;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                Confirm Academic Year Deletion
+            </h2>
+            <input type="hidden" id="delete-academic-year-id" value="">
+            <p style="font-size: 0.9rem; margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">
+                Are you sure you want to delete the academic year <strong id="delete-academic-year-name-display" style="color: var(--gold-light); word-break: break-word;"></strong>?
+            </p>
+            <div class="modal-actions">
+                <button type="button" class="btn-modal cancel" onclick="closeModal('modal-delete-academic-year-confirm')">Cancel</button>
+                <button type="button" class="btn-modal danger" id="btn-confirm-delete-academic-year" onclick="submitDeleteAcademicYear()" style="background: #dc2626; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                    <span>Delete</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Add Course -->
+    <div class="modal-overlay" id="modal-add-course">
+        <div class="modal-box" style="max-width: 520px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.25rem;">
+                <h2 style="display: flex; align-items: center; gap: 0.5rem; margin: 0;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light);"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="16"></line><line x1="8" y1="12" x2="16" y2="12"></line></svg>
+                    Add New Course
+                </h2>
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <button type="button" class="modal-close-btn" onclick="closeModal('modal-add-course')" title="Close (Esc)" aria-label="Close" style="position: static;">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                </div>
+            </div>
+
+            <div class="modal-form-group">
+                <label for="add-course-fullname">Course Full Name *</label>
                 <input type="text" id="add-course-fullname" placeholder="Field Anesthesia & Resuscitation">
             </div>
+
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
                 <div class="modal-form-group">
-                    <label>Course Code *</label>
+                    <label for="add-course-shortname">Course Code *</label>
                     <input type="text" id="add-course-shortname" placeholder="FAR-2026">
                 </div>
                 <div class="modal-form-group">
-                    <label>Course Category</label>
-                    <select id="add-course-category">
-                        <option value="1">Medical Officers (OTC)</option>
-                        <option value="2">Nursing Officers</option>
-                        <option value="3">Non-Technical Officers</option>
+                    <label for="add-course-visible">Course Status</label>
+                    <select id="add-course-visible">
+                        <option value="1">Active</option>
+                        <option value="0">Deactive</option>
                     </select>
                 </div>
             </div>
-            <div class="modal-form-group">
-                <label>Description</label>
-                <textarea id="add-course-summary" placeholder="Provide course objectives and curriculum overview..."></textarea>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                <div class="modal-form-group">
+                    <label for="add-course-category">Course Category</label>
+                    <select id="add-course-category"></select>
+                </div>
+                <div class="modal-form-group">
+                    <label for="add-course-admin">Course Admin</label>
+                    <select id="add-course-admin">
+                        <option value="0">Select Course Admin...</option>
+                    </select>
+                </div>
             </div>
+
             <div class="modal-form-group">
-                <label>Course Status</label>
-                <select id="add-course-visible">
-                    <option value="1">Active</option>
-                    <option value="0">Deactive</option>
-                </select>
+                <label for="add-course-summary">Description</label>
+                <textarea id="add-course-summary" rows="3" placeholder="Provide course objectives and curriculum overview..."></textarea>
             </div>
-            <div class="modal-actions">
-                <button class="btn-modal cancel" onclick="closeModal('modal-add-course')">Cancel</button>
-                <button class="btn-modal primary" onclick="submitAddCourse()">Create Course</button>
+
+            <div class="modal-actions" style="margin-top: 1.5rem; justify-content: flex-end;">
+                <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <button type="button" class="btn-modal cancel" style="flex: 0 0 auto; min-width: 100px; padding: 0.7rem 1.25rem;" onclick="closeModal('modal-add-course')">Cancel</button>
+                    <button type="button" class="btn-modal primary" style="flex: 0 0 auto; min-width: 135px; padding: 0.7rem 1.35rem;" onclick="submitAddCourse()">Create Course</button>
+                </div>
             </div>
         </div>
     </div>
@@ -4391,15 +4632,17 @@
                 Confirm User Deletion
             </h2>
             <input type="hidden" id="delete-user-id" value="">
-            <p style="font-size: 0.9rem; margin-bottom: 0.75rem; color: var(--text-secondary); line-height: 1.5;">
+            <input type="hidden" id="delete-user-ids" value="">
+            <p id="delete-user-message" style="font-size: 0.9rem; margin-bottom: 0.75rem; color: var(--text-secondary); line-height: 1.5;">
                 Are you sure you want to delete user <strong id="delete-user-display" style="color: var(--text-main); font-family: var(--font-mono);"></strong>?
             </p>
-            <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 0.75rem; margin-bottom: 1.25rem; font-size: 0.82rem; color: #f87171;">
-                <strong>Warning:</strong> Deleting this user will purge assigned roles, remove active course enrolments, and immediately revoke active sessions. This action cannot be undone.
-            </div>
+            <label for="delete-user-confirm-checkbox" style="display: flex; align-items: flex-start; gap: 0.6rem; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 0.75rem; margin-bottom: 1.25rem; font-size: 0.82rem; color: #f87171; cursor: pointer;">
+                <input type="checkbox" id="delete-user-confirm-checkbox" onchange="toggleDeleteUserConfirmBtn()" style="margin-top: 0.15rem; width: 15px; height: 15px; accent-color: #dc2626; flex-shrink: 0; cursor: pointer;">
+                <span><strong>Warning:</strong> Deleting this user will purge assigned roles, remove active course enrolments, and immediately revoke active sessions. This action cannot be undone.</span>
+            </label>
             <div class="modal-actions">
                 <button type="button" class="btn-modal cancel" onclick="closeModal('modal-delete-user-confirm')">Cancel</button>
-                <button type="button" class="btn-modal danger" id="btn-confirm-delete-user" onclick="submitDeleteUser()" style="background: #dc2626; color: #ffffff;">Delete User</button>
+                <button type="button" class="btn-modal danger" id="btn-confirm-delete-user" onclick="submitDeleteUser()" disabled style="background: #dc2626; color: #ffffff; opacity: 0.5; cursor: not-allowed;">Delete User</button>
             </div>
         </div>
     </div>
@@ -4428,21 +4671,6 @@
                 </div>
 
                 <div class="modal-form-group">
-                    <label>Attach File</label>
-                    <div class="file-drop-zone" id="ppt-drop-zone" onclick="document.getElementById('ppt-form-file').click()" style="border: 2px dashed rgba(212, 175, 55, 0.3); border-radius: 10px; padding: 1.25rem; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); transition: all 0.2s ease;">
-                        <input type="file" id="ppt-form-file" style="display:none;" onchange="handlePptFileSelect(this)">
-                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--gold-light); margin-bottom: 0.35rem;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                        <div id="ppt-file-prompt" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">
-                            Click to select
-                        </div>
-                        <div id="ppt-file-selected-info" style="display:none; margin-top: 0.65rem; padding: 0.45rem 0.65rem; background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25); border-radius: 6px; font-size: 0.8rem; text-align: left;">
-                            <div style="font-weight: 600; color: var(--gold-light); word-break: break-all;" id="ppt-selected-filename"></div>
-                            <div style="font-size: 0.74rem; color: var(--text-muted);" id="ppt-selected-filesize"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="modal-form-group">
                     <label>Chapter Video/Audio</label>
                     <div class="file-drop-zone" id="media-drop-zone" onclick="document.getElementById('ppt-form-media-file').click()" style="border: 2px dashed rgba(212, 175, 55, 0.3); border-radius: 10px; padding: 1.25rem; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); transition: all 0.2s ease;">
                         <input type="file" id="ppt-form-media-file" accept="video/mp4,video/webm,video/ogg,video/quicktime,video/x-matroska,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/flac,.mp4,.webm,.mov,.mkv,.mp3,.wav,.m4a,.aac,.ogg,.flac" style="display:none;" onchange="handleMediaFileSelect(this)">
@@ -4457,6 +4685,21 @@
                     </div>
                 </div>
 
+                <div class="modal-form-group">
+                    <label>Attach File</label>
+                    <div class="file-drop-zone" id="ppt-drop-zone" onclick="document.getElementById('ppt-form-file').click()" style="border: 2px dashed rgba(212, 175, 55, 0.3); border-radius: 10px; padding: 1.25rem; text-align: center; cursor: pointer; background: rgba(255,255,255,0.02); transition: all 0.2s ease;">
+                        <input type="file" id="ppt-form-file" style="display:none;" onchange="handlePptFileSelect(this)">
+                        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--gold-light); margin-bottom: 0.35rem;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                        <div id="ppt-file-prompt" style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">
+                            Click to select
+                        </div>
+                        <div id="ppt-file-selected-info" style="display:none; margin-top: 0.65rem; padding: 0.45rem 0.65rem; background: rgba(212, 175, 55, 0.1); border: 1px solid rgba(212, 175, 55, 0.25); border-radius: 6px; font-size: 0.8rem; text-align: left;">
+                            <div style="font-weight: 600; color: var(--gold-light); word-break: break-all;" id="ppt-selected-filename"></div>
+                            <div style="font-size: 0.74rem; color: var(--text-muted);" id="ppt-selected-filesize"></div>
+                        </div>
+                    </div>
+                </div>
+
                 <div id="ppt-upload-progress-container" style="display: none; margin-bottom: 1rem;">
                     <div style="display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--gold-light); margin-bottom: 0.35rem;">
                         <span id="ppt-progress-label">Uploading presentation...</span>
@@ -4467,7 +4710,7 @@
                     </div>
                 </div>
 
-                <div id="ppt-upload-error-msg" style="display:none; color: #ef4444; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.82rem; margin-bottom: 1rem;"></div>
+                <div id="ppt-upload-error-msg" style="display:none; color: #ffffff; background: #dc2626; border: 1px solid #b91c1c; padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.82rem; font-weight: 600; margin-bottom: 1rem;"></div>
 
                 <div class="modal-actions">
                     <button type="button" class="btn-modal cancel" id="btn-cancel-ppt-upload" onclick="closeModal('modal-add-ppt')">Cancel</button>
@@ -4479,9 +4722,9 @@
         </div>
     </div>
 
-    <!-- MODAL: Delete PPT Confirm -->
+    <!-- MODAL: Delete Chapter Confirm -->
     <div class="modal-overlay" id="modal-delete-ppt-confirm">
-        <div class="modal-box" style="max-width: 440px;">
+        <div class="modal-box" style="max-width: 460px;">
             <button type="button" class="modal-close-btn" onclick="closeModal('modal-delete-ppt-confirm')" title="Close (Esc)" aria-label="Close">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
             </button>
@@ -4490,18 +4733,42 @@
                 Confirm Chapter Deletion
             </h2>
             <input type="hidden" id="delete-ppt-id" value="">
-            <p style="font-size: 0.9rem; margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">
-                Are you sure you want to permanently delete the presentation <strong id="delete-ppt-title-display" style="color: var(--gold-light); word-break: break-all;"></strong> from this course?
+            <input type="hidden" id="delete-ppt-ids" value="">
+            <p id="delete-ppt-message" style="font-size: 0.9rem; margin-bottom: 1rem; color: var(--text-secondary); line-height: 1.5;">
+                Are you sure you want to permanently delete the chapter <strong id="delete-ppt-title-display" style="color: var(--gold-light); word-break: break-all;"></strong> from this course?
             </p>
-            <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 0.75rem; margin-bottom: 1.25rem; font-size: 0.82rem; color: #f87171;">
-                <strong>Warning:</strong> The presentation file will be permanently removed from the LMS secure repository.
+            <div style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 8px; padding: 0.75rem; margin-bottom: 1rem; font-size: 0.82rem; color: #f87171;">
+                <strong>Warning:</strong> The chapter and its attached files will be permanently removed from the LMS secure repository.
             </div>
+            <label style="display: flex; align-items: center; gap: 0.55rem; margin-bottom: 1.25rem; font-size: 0.84rem; color: var(--text-main); cursor: pointer; user-select: none;">
+                <input type="checkbox" id="delete-ppt-confirm-checkbox" class="chapter-checkbox" onchange="toggleDeleteChapterConfirmButton()">
+                <span>I confirm I want to permanently delete this chapter</span>
+            </label>
             <div class="modal-actions">
                 <button type="button" class="btn-modal cancel" onclick="closeModal('modal-delete-ppt-confirm')">Cancel</button>
-                <button type="button" class="btn-modal danger" id="btn-confirm-delete-ppt" onclick="submitDeletePpt()" style="background: #dc2626; color: #ffffff; display: inline-flex; align-items: center; gap: 0.4rem;">
+                <button type="button" class="btn-modal danger" id="btn-confirm-delete-ppt" onclick="submitDeletePpt()" disabled style="background: #dc2626; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; opacity: 0.5; cursor: not-allowed;">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                     <span>Delete</span>
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: View Attached File -->
+    <div class="modal-overlay" id="modal-chapter-file-viewer">
+        <div class="modal-box" style="max-width: 860px; width: 92%; max-height: 90vh; display: flex; flex-direction: column;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 1rem;">
+                <h2 id="chapter-file-viewer-title" style="display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1.05rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--gold-light); flex-shrink: 0;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                    <span id="chapter-file-viewer-name" style="overflow: hidden; text-overflow: ellipsis;">Attached File</span>
+                </h2>
+                <div style="display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;">
+                    <button type="button" class="modal-close-btn" onclick="closeModal('modal-chapter-file-viewer')" title="Close (Esc)" aria-label="Close" style="position: static;">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                    </button>
+                </div>
+            </div>
+            <div id="chapter-file-viewer-body" style="flex: 1; min-height: 360px; max-height: 68vh; overflow: auto; background: var(--bg-main); border: 1px solid var(--border-subtle); border-radius: 10px; display: flex; align-items: center; justify-content: center;">
             </div>
         </div>
     </div>
@@ -4982,6 +5249,10 @@
                     <span>Enrolled Students</span>
                 </h2>
                 <div style="display: flex; align-items: center; gap: 0.5rem;">
+                    <button type="button" class="btn-admin" id="btn-export-course-enrolled" onclick="downloadEnrolledStudentsExcel()" title="Download Enrolled Students (Excel)" aria-label="Download Excel" style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.42rem 0.85rem; font-size: 0.82rem; font-weight: 600; background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-main); border-radius: 6px; cursor: pointer;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                        <span>Download Excel</span>
+                    </button>
                     <button type="button" class="btn-admin gold" id="btn-open-add-course-student" onclick="openAddCourseStudentModal()" title="Add Student" aria-label="Add Student" style="display: none; align-items: center; gap: 0.35rem; padding: 0.42rem 0.85rem; font-size: 0.82rem; font-weight: 600;">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                         <span>Add Student</span>
@@ -5025,22 +5296,24 @@
             </h2>
             <p id="add-course-student-course-name" style="font-size: 0.82rem; color: var(--gold-light); margin-bottom: 1.15rem;"></p>
 
-            <!-- First: Student Selection Dropdown -->
-            <div class="modal-form-group">
-                <label for="course-add-student-select">Select Student</label>
-                <select id="course-add-student-select">
+            <!-- First: Search by Username & Student Selection Dropdown -->
+            <div class="modal-form-group" style="position: relative;">
+                <label for="course-add-student-search">Select Student</label>
+                <input type="text" id="course-add-student-search" placeholder="Search by username or student name..." autocomplete="off" oninput="filterCourseAddStudents(this.value)" style="margin-bottom: 0.45rem;">
+                <div id="course-add-student-search-results" style="display: none; max-height: 150px; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-main); margin-bottom: 0.5rem;"></div>
+                <select id="course-add-student-select" onchange="handleCourseAddStudentSelectChange(this)">
                     <option value="">-- Select Student --</option>
                 </select>
             </div>
 
-            <!-- Below: CSV/Excel File Upload Option -->
+            <!-- Below: Excel / CSV File Upload Option -->
             <div class="modal-form-group" style="margin-top: 1rem;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem; gap: 0.5rem; flex-wrap: wrap;">
-                    <label for="course-add-student-file" style="margin: 0;">Import Students (CSV / Excel — Username Column)</label>
-                    <button type="button" onclick="downloadSampleCourseStudentsCsv()" class="btn-admin" style="font-size: 0.72rem; padding: 0.25rem 0.55rem;">Sample (.CSV)</button>
+                    <label for="course-add-student-file" style="margin: 0;">Import Students</label>
+                    <button type="button" onclick="downloadSampleCourseStudentsExcel()" class="btn-admin" style="font-size: 0.72rem; padding: 0.25rem 0.55rem;">Sample Template (.XLSX)</button>
                 </div>
                 <div class="bulk-dropzone-box" style="padding: 1rem;" onclick="document.getElementById('course-add-student-file').click()">
-                    <input type="file" id="course-add-student-file" accept=".csv, .xlsx, .xls, .tsv, .txt" style="display: none;" onchange="handleCourseStudentFileSelect(event)">
+                    <input type="file" id="course-add-student-file" accept=".xlsx, .xls, .csv, .tsv, .txt" style="display: none;" onchange="handleCourseStudentFileSelect(event)">
                     <div id="course-student-file-prompt" style="text-align: center;">
                         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color: var(--gold-light); margin-bottom: 0.3rem;">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
@@ -5048,7 +5321,7 @@
                             <line x1="12" y1="18" x2="12" y2="12"></line>
                             <line x1="9" y1="15" x2="15" y2="15"></line>
                         </svg>
-                        <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Choose CSV or Excel File</div>
+                        <div style="font-size: 0.85rem; font-weight: 600; color: var(--text-main);">Choose Excel File</div>
                     </div>
                     <div id="course-student-file-info" style="display: none; align-items: center; justify-content: center; gap: 0.65rem; flex-wrap: wrap;">
                         <span class="badge" id="course-student-file-name" style="background: rgba(34, 197, 94, 0.15); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.3); padding: 0.35rem 0.7rem; font-size: 0.82rem; font-weight: 600;"></span>
@@ -5091,6 +5364,9 @@
     <!-- Custom DOB Calendar Popover -->
     <div id="dob-calendar-popover" class="dob-calendar-popover" style="display: none;" role="dialog" aria-label="Choose Date of Birth"></div>
 
+    <!-- Field Validation Info Popover -->
+    <div id="field-info-popover" class="field-info-popover" style="display: none;" role="tooltip"></div>
+
     <!-- Toast -->
     <div class="toast" id="toast"></div>
 
@@ -5099,8 +5375,8 @@
         <div class="footer-compliance">RESTRICTED • FOR OFFICIAL DEFENCE USE ONLY • AIR-GAPPED ON-PREMISE</div>
     </footer>
 
-    <script src="js/wifi-guard.js?v=20261201_v56"></script>
-    <script src="js/portal.js?v=20261201_v56"></script>
+    <script src="js/wifi-guard.js?v=20261204_v91"></script>
+    <script src="js/portal.js?v=20261204_v91"></script>
     <script>
     // Direct Global Bindings for Bulk User Upload (Guaranteed Zero-Cache Execution)
     window.selectedBulkUserFile = window.selectedBulkUserFile || null;
@@ -5148,6 +5424,12 @@
         if (prompt) prompt.style.display = 'block';
         if (info) info.style.display = 'none';
         if (preview) preview.style.display = 'none';
+        const pagEl = document.getElementById('bulk-preview-pagination');
+        if (pagEl) {
+            pagEl.style.display = 'none';
+            pagEl.innerHTML = '';
+        }
+        window.bulkPreviewPaginationState = { rows: [], page: 1, pageSize: 20 };
         if (status) {
             status.style.display = 'none';
             status.innerHTML = '';
@@ -5155,6 +5437,8 @@
         if (submitBtn) {
             submitBtn.style.display = 'none';
             submitBtn.disabled = true;
+            submitBtn.style.opacity = '0.5';
+            submitBtn.style.cursor = 'not-allowed';
             submitBtn.dataset.state = 'import';
             submitBtn.innerHTML = `
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -5163,15 +5447,98 @@
         }
     };
 
+    window.bulkPreviewPaginationState = { rows: [], page: 1, pageSize: 20 };
+
+    window.syncBulkSubmitButtonState = function(hasErrors) {
+        const submitBtn = document.getElementById('btn-submit-bulk-upload');
+        if (!submitBtn) return;
+        submitBtn.style.display = 'inline-flex';
+        submitBtn.disabled = !!hasErrors;
+        if (hasErrors) {
+            submitBtn.setAttribute('disabled', 'disabled');
+            submitBtn.style.opacity = '0.5';
+            submitBtn.style.cursor = 'not-allowed';
+        } else {
+            submitBtn.removeAttribute('disabled');
+            submitBtn.style.opacity = '1';
+            submitBtn.style.cursor = 'pointer';
+        }
+    };
+
+    window.renderBulkPreviewPage = function(page) {
+        const state = window.bulkPreviewPaginationState || { rows: [], page: 1, pageSize: 20 };
+        const tbody = document.getElementById('bulk-preview-tbody');
+        const countLabel = document.getElementById('bulk-preview-count-label');
+        const pagEl = document.getElementById('bulk-preview-pagination');
+        if (!tbody) return;
+
+        const total = state.rows.length;
+        const pageSize = state.pageSize || 20;
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const currentPage = Math.min(Math.max(1, parseInt(page, 10) || 1), totalPages);
+        state.page = currentPage;
+
+        const startIdx = (currentPage - 1) * pageSize;
+        const endIdx = Math.min(startIdx + pageSize, total);
+        tbody.innerHTML = state.rows.slice(startIdx, endIdx).join('');
+
+        if (countLabel) {
+            countLabel.textContent = total > 0
+                ? `Showing ${startIdx + 1}-${endIdx} of ${total} records`
+                : 'Preview records:';
+        }
+
+        if (!pagEl) return;
+        if (total <= pageSize) {
+            pagEl.style.display = 'none';
+            pagEl.innerHTML = '';
+            return;
+        }
+
+        let btns = '';
+        btns += `<button type="button" class="pagination-btn" ${currentPage <= 1 ? 'disabled' : ''} onclick="renderBulkPreviewPage(${currentPage - 1})">&laquo; Prev</button>`;
+        const pages = [];
+        for (let i = 1; i <= totalPages; i++) {
+            if (i === 1 || i === totalPages || (i >= currentPage - 1 && i <= currentPage + 1)) {
+                pages.push(i);
+            } else if (pages[pages.length - 1] !== '...') {
+                pages.push('...');
+            }
+        }
+        pages.forEach(p => {
+            if (p === '...') {
+                btns += `<span style="padding: 0 0.25rem; color: var(--text-dim);">...</span>`;
+            } else {
+                btns += `<button type="button" class="pagination-btn ${p === currentPage ? 'active' : ''}" onclick="renderBulkPreviewPage(${p})">${p}</button>`;
+            }
+        });
+        btns += `<button type="button" class="pagination-btn" ${currentPage >= totalPages ? 'disabled' : ''} onclick="renderBulkPreviewPage(${currentPage + 1})">Next &raquo;</button>`;
+
+        pagEl.innerHTML = `
+            <span>Page ${currentPage} of ${totalPages} (${total} records)</span>
+            <div class="pagination-controls">${btns}</div>
+        `;
+        pagEl.style.display = 'flex';
+    };
+
+    window.setBulkPreviewRows = function(rowHtmls) {
+        window.bulkPreviewPaginationState = {
+            rows: Array.isArray(rowHtmls) ? rowHtmls : [],
+            page: 1,
+            pageSize: 20
+        };
+        window.renderBulkPreviewPage(1);
+    };
+
     window.downloadSampleUserTemplate = function() {
         const a = document.createElement('a');
-        a.href = 'ekalavya_users_template.xlsx';
+        a.href = '/api/users/template?format=xlsx&_=' + Date.now();
         a.download = 'ekalavya_officers_bulk_upload_template.xlsx';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         if (typeof showToast === 'function') {
-            showToast('Sample template downloaded with rules as notes and interactive dropdowns', 'success');
+            showToast('Sample template downloaded with Joining Date & Academic Year dropdown', 'success');
         }
     };
 
@@ -5180,11 +5547,11 @@
     };
 
     window.downloadSampleUserCsv = function() {
-        const csvContent = "username,password,firstname,lastname,dob,email,mobile,status,role,courses\n" +
-            "AMC010,Vikr@1503,Vikram,Singh,1990-03-15,vikram.singh@amc.gov.in,+91 94150 12001,Yes,student,MOBC\n" +
-            "AMC011,Pooj@2207,Pooja,Nair,1992-07-22,pooja.nair@amc.gov.in,+91 94150 12002,Yes,student,BNOC\n" +
-            "AMC012,Raje@0811,Rajesh,Sharma,1988-11-08,rajesh.sharma@amc.gov.in,+91 94150 12003,Yes,courseadmin,MOBC;MOJCC\n" +
-            "AMC013,Suni@1201,Sunita,Verma,1991-01-12,sunita.verma@amc.gov.in,+91 94150 12004,No,instituteadmin,\n";
+        const csvContent = "username,password,firstname,lastname,dob,joining_date,academic_year,email,mobile,status,role\n" +
+            "AMC010,Vikr@1503,Vikram,Singh,15-03-1990,15-01-2026,2025-2026,vikram.singh@amc.gov.in,9415099001,Yes,student\n" +
+            "AMC011,Pooj@2207,Pooja,Nair,22-07-1992,15-01-2026,2025-2026,pooja.nair@amc.gov.in,9415099002,Yes,student\n" +
+            "AMC012,Raje@0811,Rajesh,Sharma,08-11-1988,01-07-2025,2025-2026,rajesh.sharma@amc.gov.in,9415099003,Yes,courseadmin\n" +
+            "AMC013,Suni@1201,Sunita,Verma,12-01-1991,10-06-2024,2025-2026,sunita.verma@amc.gov.in,9415099004,No,instituteadmin\n";
 
         const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -5413,17 +5780,18 @@
             // Render header
             let headerHtml = '<tr>';
             rawHeaders.forEach(h => {
-                headerHtml += `<th style="padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border-subtle);">${safeEsc(h)}</th>`;
+                headerHtml += `<th>${safeEsc(h)}</th>`;
             });
             headerHtml += '</tr>';
             thead.innerHTML = headerHtml;
 
-            // Render sample rows
-            let bodyHtml = '';
+            // Render all parsed rows with pagination
+            const rowHtmls = [];
             let totalInvalidCells = 0;
             const warningReasons = new Set();
 
             sampleRows.forEach((rowObj, rIdx) => {
+                let rowHtml = '<tr>';
                 const cells = Array.isArray(rowObj) ? rowObj : Object.values(rowObj || {});
                 const rowValInfo = rowValidations[rIdx] || null;
                 let rowIsSuspended = false;
@@ -5446,7 +5814,6 @@
                 const rowFirstName = (firstColIdx !== -1 && cells[firstColIdx]) ? String(cells[firstColIdx]).trim() : '';
                 const rowDobVal = (dobColIdx !== -1 && cells[dobColIdx]) ? String(cells[dobColIdx]).trim() : '';
 
-                bodyHtml += '<tr>';
                 cells.forEach((val, idx) => {
                     const colKey = normHeaders[idx] || '';
                     let isValid = true;
@@ -5462,8 +5829,14 @@
                     }
 
                     const isEmptyCell = (val === null || val === undefined || String(val).trim().length === 0);
+                    const isOptionalCol = (
+                        colKey.includes('course') ||
+                        colKey === 'dob' || colKey.includes('dateofbirth') || colKey.includes('birthdate') || colKey.includes('birthday') ||
+                        colKey === 'doj' || colKey.includes('joining') || colKey.includes('joindate') ||
+                        colKey.includes('academicyear') || colKey.includes('acadyear')
+                    );
 
-                    if (isEmptyCell && colKey.includes('course') && (rowIsInstAdmin || rowIsSuspended)) {
+                    if (isEmptyCell && isOptionalCol) {
                         isValid = true;
                         displayVal = '';
                     } else if (isEmptyCell) {
@@ -5493,6 +5866,11 @@
                         if (rowValInfo && rowValInfo.errors && rowValInfo.errors.dob) {
                             isValid = false;
                             errMsg = rowValInfo.errors.dob;
+                        }
+                    } else if (colKey === 'doj' || colKey.includes('joining') || colKey.includes('joindate')) {
+                        if (rowValInfo && rowValInfo.errors && rowValInfo.errors.doj) {
+                            isValid = false;
+                            errMsg = rowValInfo.errors.doj;
                         }
                     } else if (colKey.includes('first')) {
                         const sVal = String(val).trim();
@@ -5577,11 +5955,7 @@
                             errMsg = 'Role must be student (Student Officer), courseadmin (Course Admin), or instituteadmin (Institute Admin)';
                         }
                     } else if (colKey.includes('course')) {
-                        const sVal = String(val || '').trim();
-                        if (!rowIsInstAdmin && !rowIsSuspended && (sVal.length === 0 || sVal.toLowerCase() === 'none' || sVal.toLowerCase() === 'nil' || sVal === '-')) {
-                            isValid = false;
-                            errMsg = 'Assigned courses required for active accounts (e.g. MOBC, MOJCC)';
-                        }
+                        isValid = true;
                     }
 
                     // Check backend row validation errors
@@ -5606,9 +5980,9 @@
                             isValid = false;
                             errMsg = rowValInfo.errors.mobile;
                         }
-                        if (colKey.includes('course') && rowValInfo.errors.courses) {
+                        if ((colKey === 'doj' || colKey.includes('joining') || colKey.includes('joindate')) && rowValInfo.errors.doj) {
                             isValid = false;
-                            errMsg = rowValInfo.errors.courses;
+                            errMsg = rowValInfo.errors.doj;
                         }
                     }
 
@@ -5644,17 +6018,18 @@
                         else warningReasons.add('Required fields');
                     }
 
-                    const cellStyle = isValid
-                        ? `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.05); color: ${idx === 0 ? 'var(--gold-light)' : 'var(--text-main)'};`
-                        : `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(239,68,68,0.4); background: rgba(239,68,68,0.18); color: #fca5a5; font-weight: 700;`;
+                    const cellClass = !isValid
+                        ? 'bulk-cell-invalid'
+                        : (idx === 0 ? 'bulk-cell-first' : '');
 
                     const maskVal = (colKey.includes('pass') && displayVal) ? '••••••••' : displayVal;
-                    const fallbackEmpty = (colKey.includes('course') && (rowIsInstAdmin || rowIsSuspended)) ? '' : 'EMPTY *';
-                    bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmpty)}${!isValid ? ' ⚠️' : ''}</td>`;
+                    const fallbackEmpty = isOptionalCol ? '' : 'EMPTY *';
+                    rowHtml += `<td class="${cellClass}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmpty)}${!isValid ? ' ⚠️' : ''}</td>`;
                 });
-                bodyHtml += '</tr>';
+                rowHtml += '</tr>';
+                rowHtmls.push(rowHtml);
             });
-            tbody.innerHTML = bodyHtml;
+            window.setBulkPreviewRows(rowHtmls);
 
             const hasAnyDups = window.selectedBulkFileHasDuplicateUsernames || window.selectedBulkFileHasSameFirstLastName || window.selectedBulkFileHasDuplicateNames || window.selectedBulkFileHasDuplicateEmails || window.selectedBulkFileHasDuplicateMobiles;
             const hasErrors = (totalInvalidCells > 0 || hasAnyDups || (pData.error_count && pData.error_count > 0));
@@ -5677,15 +6052,16 @@
                 if (window.selectedBulkFileHasDuplicateMobiles) {
                     dupParts.push(`Duplicate / already registered mobile numbers: [${window.selectedBulkFileDuplicateMobilesList.join(', ')}]`);
                 }
-                summary.innerHTML = `<span style="color: #fca5a5; font-weight: 700;">⚠️ Detected ${totalRows} data row(s). Validation Error: Duplicate values detected: ${safeEsc(dupParts.join('; '))}. Duplicate entries are strictly not allowed.</span>`;
+                summary.innerHTML = `<span class="bulk-summary-msg is-error">⚠️ Detected ${totalRows} data row(s). Validation Error: Duplicate values detected: ${safeEsc(dupParts.join('; '))}. Duplicate entries are strictly not allowed.</span>`;
             } else if (hasErrors) {
                 const reasonStr = (pData.error_summary && pData.error_summary.length > 0)
                     ? pData.error_summary.slice(0, 3).join(' • ')
                     : Array.from(warningReasons).join(', ');
-                summary.innerHTML = `<span style="color: #fca5a5; font-weight: 600;">⚠️ Detected ${totalRows} data row(s). Validation warnings detected in ${safeEsc(reasonStr || 'highlighted fields')}.</span>`;
+                summary.innerHTML = `<span class="bulk-summary-msg is-error">⚠️ Detected ${totalRows} data row(s). Validation warnings detected in ${safeEsc(reasonStr || 'highlighted fields')}.</span>`;
             } else {
-                summary.innerHTML = `<span style="color: #86efac; font-weight: 600;">✓ Detected ${totalRows} data row(s). All required columns, unique usernames, unique mobile numbers, and course codes verified.</span>`;
+                summary.innerHTML = `<span class="bulk-summary-msg is-success">✓ Detected ${totalRows} data row(s). All required columns, unique usernames, unique mobile numbers, and dates verified.</span>`;
             }
+            window.syncBulkSubmitButtonState(hasErrors);
         } catch (err) {
             console.error('Spreadsheet preview failed:', err);
             // If it's a CSV file and network failed, try client-side CSV preview as fallback
@@ -6015,8 +6391,8 @@
 
         let totalInvalidCells = 0;
         const warningReasons = new Set();
-        let bodyHtml = '';
-        const sampleRows = lines.slice(1, 6);
+        const rowHtmls = [];
+        const sampleRows = lines.slice(1);
 
         sampleRows.forEach(line => {
             const cells = line.split(delimiter).map(c => c.trim().replace(/^["']|["']$/g, ''));
@@ -6041,7 +6417,7 @@
             const csvFirst = (firstColIdx !== -1 && cells[firstColIdx]) ? cells[firstColIdx].trim() : '';
             const csvDob = (dobCsvIdx !== -1 && cells[dobCsvIdx]) ? cells[dobCsvIdx].trim() : '';
 
-            bodyHtml += '<tr>';
+            let rowHtml = '<tr>';
             cells.forEach((val, idx) => {
                 const colKey = normHeaders[idx] || '';
                 let isValid = true;
@@ -6057,8 +6433,14 @@
                 }
 
                 const isEmptyCsv = (!val || val.trim().length === 0);
+                const isOptionalCsvCol = (
+                    colKey.includes('course') ||
+                    colKey === 'dob' || colKey.includes('dateofbirth') || colKey.includes('birthdate') || colKey.includes('birthday') ||
+                    colKey === 'doj' || colKey.includes('joining') || colKey.includes('joindate') ||
+                    colKey.includes('academicyear') || colKey.includes('acadyear')
+                );
 
-                if (isEmptyCsv && colKey.includes('course') && (rowIsInstAdminCsv || rowIsSuspendedCsv)) {
+                if (isEmptyCsv && isOptionalCsvCol) {
                     isValid = true;
                     displayVal = '';
                 } else if (isEmptyCsv) {
@@ -6167,10 +6549,7 @@
                         errMsg = 'Role must be student (Student Officer), courseadmin (Course Admin), or instituteadmin (Institute Admin)';
                     }
                 } else if (colKey.includes('course')) {
-                    if (!rowIsInstAdminCsv && !rowIsSuspendedCsv && (val.trim().length === 0 || val.trim().toLowerCase() === 'none')) {
-                        isValid = false;
-                        errMsg = 'Assigned courses required for active accounts (e.g. MOBC, MOJCC)';
-                    }
+                    isValid = true;
                 }
 
                 if (!isValid) {
@@ -6196,17 +6575,18 @@
                     else warningReasons.add('Required fields');
                 }
 
-                const cellStyle = isValid
-                    ? `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(255,255,255,0.05); color: ${idx === 0 ? 'var(--gold-light)' : 'var(--text-main)'};`
-                    : `padding: 0.45rem 0.6rem; border-bottom: 1px solid rgba(239,68,68,0.4); background: rgba(239,68,68,0.18); color: #fca5a5; font-weight: 700;`;
+                const cellClass = !isValid
+                    ? 'bulk-cell-invalid'
+                    : (idx === 0 ? 'bulk-cell-first' : '');
 
                 const maskVal = (colKey.includes('pass') && displayVal) ? '••••••••' : displayVal;
-                const fallbackEmptyCsv = (colKey.includes('course') && (rowIsInstAdminCsv || rowIsSuspendedCsv)) ? '' : 'EMPTY *';
-                bodyHtml += `<td style="${cellStyle}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmptyCsv)}${!isValid ? ' ⚠️' : ''}</td>`;
+                const fallbackEmptyCsv = isOptionalCsvCol ? '' : 'EMPTY *';
+                rowHtml += `<td class="${cellClass}" title="${safeEsc(errMsg || 'Valid')}">${safeEsc(maskVal || fallbackEmptyCsv)}${!isValid ? ' ⚠️' : ''}</td>`;
             });
-            bodyHtml += '</tr>';
+            rowHtml += '</tr>';
+            rowHtmls.push(rowHtml);
         });
-        tbody.innerHTML = bodyHtml;
+        window.setBulkPreviewRows(rowHtmls);
 
         const hasAnyCsvDups = window.selectedBulkFileHasDuplicateUsernames || window.selectedBulkFileHasSameFirstLastName || window.selectedBulkFileHasDuplicateNames || window.selectedBulkFileHasDuplicateEmails || window.selectedBulkFileHasDuplicateMobiles;
 
@@ -6227,13 +6607,14 @@
             if (window.selectedBulkFileHasDuplicateMobiles) {
                 dupParts.push(`Duplicate / already registered mobile numbers: [${window.selectedBulkFileDuplicateMobilesList.join(', ')}]`);
             }
-            summary.innerHTML = `<span style="color: #fca5a5; font-weight: 700;">⚠️ Detected ${totalRows} data row(s). Validation Error: Duplicate values detected: ${safeEsc(dupParts.join('; '))}. Duplicate entries are strictly not allowed.</span>`;
+            summary.innerHTML = `<span class="bulk-summary-msg is-error">⚠️ Detected ${totalRows} data row(s). Validation Error: Duplicate values detected: ${safeEsc(dupParts.join('; '))}. Duplicate entries are strictly not allowed.</span>`;
         } else if (totalInvalidCells > 0) {
             const reasonStr = Array.from(warningReasons).join(', ');
-            summary.innerHTML = `<span style="color: #fca5a5; font-weight: 600;">⚠️ Detected ${totalRows} data row(s). Validation warnings detected in ${safeEsc(reasonStr || 'highlighted fields')}.</span>`;
+            summary.innerHTML = `<span class="bulk-summary-msg is-error">⚠️ Detected ${totalRows} data row(s). Validation warnings detected in ${safeEsc(reasonStr || 'highlighted fields')}.</span>`;
         } else {
-            summary.innerHTML = `<span style="color: #86efac; font-weight: 600;">✓ Detected ${totalRows} data row(s). All required columns, unique usernames, unique names, unique emails, and unique mobile numbers verified.</span>`;
+            summary.innerHTML = `<span class="bulk-summary-msg is-success">✓ Detected ${totalRows} data row(s). All required columns, unique usernames, unique names, unique emails, and unique mobile numbers verified.</span>`;
         }
+        window.syncBulkSubmitButtonState(hasAnyCsvDups || totalInvalidCells > 0);
         preview.style.display = 'block';
     }
 
@@ -6284,10 +6665,8 @@
             const errMsg = `Import blocked: ${errParts.join('; ')} detected. Each officer must have distinct names, unique username, official email, and mobile number. Duplicate entries are strictly not allowed. Please resolve duplicate values in your spreadsheet and upload again.`;
 
             if (statusBox) {
+                statusBox.className = 'bulk-status-box is-error';
                 statusBox.style.display = 'block';
-                statusBox.style.background = 'rgba(239, 68, 68, 0.15)';
-                statusBox.style.border = '1px solid rgba(239, 68, 68, 0.4)';
-                statusBox.style.color = '#fca5a5';
                 statusBox.innerHTML = `
                     <div style="font-weight: 700; margin-bottom: 0.35rem;">⚠️ Cannot Import Spreadsheet</div>
                     <div style="font-size: 0.82rem; line-height: 1.4;">${safeEsc(errMsg)}</div>
@@ -6298,7 +6677,10 @@
             }
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = `<span>Import Users</span>`;
+                submitBtn.innerHTML = `
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                    <span>Import Users</span>
+                `;
             }
             return;
         }
@@ -6312,10 +6694,8 @@
         }
 
         if (statusBox) {
+            statusBox.className = 'bulk-status-box is-info';
             statusBox.style.display = 'block';
-            statusBox.style.background = 'rgba(59, 130, 246, 0.12)';
-            statusBox.style.border = '1px solid rgba(59, 130, 246, 0.3)';
-            statusBox.style.color = '#93c5fd';
             statusBox.innerHTML = 'Uploading and processing spreadsheet records...';
         }
 
@@ -6346,50 +6726,44 @@
                 let errHtml = '';
                 if (errList.length > 0) {
                     errHtml = `
-                        <div style="margin-top: 0.6rem; padding: 0.55rem; background: rgba(0,0,0,0.35); border-radius: 6px; max-height: 140px; overflow-y: auto; font-size: 0.78rem; text-align: left; border: 1px solid rgba(239, 68, 68, 0.3);">
-                            <div style="font-weight: 700; color: #fca5a5; margin-bottom: 0.35rem;">⚠️ Rejected Record(s) Details:</div>
-                            ${errList.map(e => `<div style="color: #fca5a5; margin-bottom: 3px; line-height: 1.35;">• Row ${safeEsc(e.row || e.line || '?')}${e.username ? ` (User: <strong>${safeEsc(e.username)}</strong>)` : ''}: ${safeEsc(e.error || '')}</div>`).join('')}
+                        <div class="bulk-status-errors-list">
+                            <div style="font-weight: 700; margin-bottom: 0.35rem;">⚠️ Rejected Record(s) Details:</div>
+                            ${errList.map(e => `<div style="margin-bottom: 3px; line-height: 1.35;">• Row ${safeEsc(e.row || e.line || '?')}${e.username ? ` (User: <strong>${safeEsc(e.username)}</strong>)` : ''}: ${safeEsc(e.error || '')}</div>`).join('')}
                         </div>
                     `;
                 }
 
                 if (statusBox) {
                     if (errors > 0 && count === 0) {
-                        statusBox.style.background = 'rgba(239, 68, 68, 0.15)';
-                        statusBox.style.border = '1px solid rgba(239, 68, 68, 0.4)';
-                        statusBox.style.color = '#fca5a5';
+                        statusBox.className = 'bulk-status-box is-error';
                         statusBox.innerHTML = `
                             <div style="font-weight: 700; margin-bottom: 0.35rem;">❌ ${safeEsc(data.message)}</div>
-                            <div style="font-size: 0.78rem; color: #fca5a5;">
-                                • Created: <strong style="color: #4ade80;">${count}</strong> |
-                                • Skipped (Duplicates): <strong style="color: #facc15;">${skipped}</strong> |
-                                • Rejected Errors: <strong style="color: #f87171;">${errors}</strong>
+                            <div style="font-size: 0.78rem;">
+                                • Created: <strong>${count}</strong> |
+                                • Skipped (Duplicates): <strong>${skipped}</strong> |
+                                • Rejected Errors: <strong>${errors}</strong>
                             </div>
                             ${errHtml}
                         `;
                     } else if (errors > 0) {
-                        statusBox.style.background = 'rgba(245, 158, 11, 0.15)';
-                        statusBox.style.border = '1px solid rgba(245, 158, 11, 0.4)';
-                        statusBox.style.color = '#fde047';
+                        statusBox.className = 'bulk-status-box is-warning';
                         statusBox.innerHTML = `
                             <div style="font-weight: 700; margin-bottom: 0.35rem;">⚠️ ${safeEsc(data.message)}</div>
-                            <div style="font-size: 0.78rem; color: #fef08a;">
-                                • Created: <strong style="color: #4ade80;">${count}</strong> |
-                                • Skipped (Duplicates): <strong style="color: #facc15;">${skipped}</strong> |
-                                • Rejected Errors: <strong style="color: #f87171;">${errors}</strong>
+                            <div style="font-size: 0.78rem;">
+                                • Created: <strong>${count}</strong> |
+                                • Skipped (Duplicates): <strong>${skipped}</strong> |
+                                • Rejected Errors: <strong>${errors}</strong>
                             </div>
                             ${errHtml}
                         `;
                     } else {
-                        statusBox.style.background = 'rgba(34, 197, 94, 0.12)';
-                        statusBox.style.border = '1px solid rgba(34, 197, 94, 0.3)';
-                        statusBox.style.color = '#86efac';
+                        statusBox.className = 'bulk-status-box is-success';
                         statusBox.innerHTML = `
                             <div style="font-weight: 700; margin-bottom: 0.35rem;">✓ ${safeEsc(data.message)}</div>
-                            <div style="font-size: 0.78rem; color: var(--text-muted);">
-                                • Created: <strong style="color: #4ade80;">${count}</strong> |
-                                • Skipped (Duplicates): <strong style="color: #facc15;">${skipped}</strong> |
-                                • Rejected Errors: <strong style="color: #4ade80;">0</strong>
+                            <div style="font-size: 0.78rem;">
+                                • Created: <strong>${count}</strong> |
+                                • Skipped (Duplicates): <strong>${skipped}</strong> |
+                                • Rejected Errors: <strong>0</strong>
                             </div>
                             ${errHtml}
                         `;
@@ -6423,16 +6797,14 @@
                 let errHtml = '';
                 if (errList.length > 0) {
                     errHtml = `
-                        <div style="margin-top: 0.6rem; padding: 0.55rem; background: rgba(0,0,0,0.35); border-radius: 6px; max-height: 140px; overflow-y: auto; font-size: 0.78rem; text-align: left; border: 1px solid rgba(239, 68, 68, 0.3);">
-                            <div style="font-weight: 700; color: #fca5a5; margin-bottom: 0.35rem;">Detailed Errors:</div>
-                            ${errList.map(e => `<div style="color: #fca5a5; margin-bottom: 3px; line-height: 1.35;">• Row ${safeEsc(e.row || e.line || '?')}${e.username ? ` (User: <strong>${safeEsc(e.username)}</strong>)` : ''}: ${safeEsc(e.error || '')}</div>`).join('')}
+                        <div class="bulk-status-errors-list">
+                            <div style="font-weight: 700; margin-bottom: 0.35rem;">Detailed Errors:</div>
+                            ${errList.map(e => `<div style="margin-bottom: 3px; line-height: 1.35;">• Row ${safeEsc(e.row || e.line || '?')}${e.username ? ` (User: <strong>${safeEsc(e.username)}</strong>)` : ''}: ${safeEsc(e.error || '')}</div>`).join('')}
                         </div>
                     `;
                 }
                 if (statusBox) {
-                    statusBox.style.background = 'rgba(239, 68, 68, 0.15)';
-                    statusBox.style.border = '1px solid rgba(239, 68, 68, 0.4)';
-                    statusBox.style.color = '#fca5a5';
+                    statusBox.className = 'bulk-status-box is-error';
                     statusBox.innerHTML = `
                         <div style="font-weight: 700; margin-bottom: 0.35rem;"><strong>Error:</strong> ${safeEsc(data.message || 'Bulk upload failed')}</div>
                         ${errHtml}
@@ -6446,9 +6818,7 @@
             }
         } catch (e) {
             if (statusBox) {
-                statusBox.style.background = 'rgba(239, 68, 68, 0.12)';
-                statusBox.style.border = '1px solid rgba(239, 68, 68, 0.3)';
-                statusBox.style.color = '#fca5a5';
+                statusBox.className = 'bulk-status-box is-error';
                 statusBox.innerHTML = `<strong>Connection error:</strong> ${safeEsc(e.message)}`;
             }
             if (typeof showToast === 'function') showToast('Connection error: ' + e.message, 'error');
