@@ -4,6 +4,8 @@ FROM php:8.3-fpm-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpng-dev libjpeg62-turbo-dev libfreetype6-dev \
         libicu-dev libzip-dev libxml2-dev ghostscript unzip \
+        libreoffice-impress libreoffice-writer libreoffice-calc \
+        fonts-dejavu-core fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j"$(nproc)" gd intl zip soap exif opcache mysqli \
     && pecl install redis \

@@ -36,15 +36,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Check if already logged in
-    fetch('/api/session').then(r => r.json()).then(data => {
-        if (data.status === 'success' && data.data) {
-            if (data.csrf_token) {
-                sessionStorage.setItem('ek_csrf_token', data.csrf_token);
+    // Check if already logged in (on load and browser back/bfcache restore)
+    function checkExistingSessionAndRedirect() {
+        fetch('/api/session', { cache: 'no-store' }).then(r => r.json()).then(data => {
+            if (data.status === 'success' && data.data) {
+                if (data.csrf_token) {
+                    sessionStorage.setItem('ek_csrf_token', data.csrf_token);
+                }
+                window.location.replace('/portal.html');
             }
-            window.location.href = '/portal.html';
-        }
-    }).catch(() => {});
+        }).catch(() => {});
+    }
+    checkExistingSessionAndRedirect();
+    window.addEventListener('pageshow', () => {
+        checkExistingSessionAndRedirect();
+    });
 
     // Show / Hide Password Toggle
     const togglePasswordBtn = document.getElementById('btn-toggle-password');
@@ -201,7 +207,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     btn.textContent = 'Access Granted ✓';
                     btn.style.background = 'linear-gradient(135deg, #10b981, #059669)';
                     setTimeout(() => {
-                        window.location.href = '/portal.html';
+                        window.location.replace('/portal.html');
                     }, 600);
                 } else {
                     // Check if account is locked or rate-limited

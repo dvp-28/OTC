@@ -1363,6 +1363,9 @@ if (preg_match('#^/api/users/(\d+)/courses/assign$#', $path, $pm)) {
     $urlUserId = (int)$pm[1];
 } elseif (preg_match('#^/api/users/delete$#', $path, $pm)) {
     $action = 'users-delete';
+} elseif (preg_match('#^/api/course-ppts/(\d+)/preview$#', $path, $pm)) {
+    $action = 'course-ppts-preview';
+    $_GET['id'] = (int)$pm[1];
 } elseif (preg_match('#^/api/course-ppts/(\d+)/download(?:/(ppt|video|all))?$#', $path, $pm)) {
     $action = 'course-ppts-download';
     $_GET['id'] = (int)$pm[1];
@@ -1749,13 +1752,13 @@ try {
                 $valid = password_verify($password, $targetHash);
             }
 
-            if ($user && $valid && (int)$user['suspended'] !== 0) {
+            if ($user && (int)$user['suspended'] !== 0) {
                 log_audit_event($mysqli, 'AUTH_LOGIN_DEACTIVATED', 'user', $username, ['ip' => $clientIp], 'BLOCKED');
                 http_response_code(403);
                 echo json_encode([
                     'status' => 'error',
                     'account_deactivated' => true,
-                    'message' => 'Your account has been deactivated. Please contact the administrator.'
+                    'message' => 'Access Denied! Your account is deactivated. Please contact your administration.'
                 ]);
                 break;
             }
@@ -6144,8 +6147,8 @@ try {
                     break;
                 }
 
-                // Unlink old attachment file
-                if (!empty($storedFilename) && file_exists($storageDir . '/' . $storedFilename)) {
+                // Unlink old attachment file (only if it isn't also the lecture media file)
+                if (!empty($storedFilename) && $storedFilename !== ($ppt['media_stored_filename'] ?? '') && file_exists($storageDir . '/' . $storedFilename)) {
                     @unlink($storageDir . '/' . $storedFilename);
                 }
 
@@ -6494,6 +6497,215 @@ try {
 
             readfile($realPath);
             exit;
+
+        // =====================================================================
+        // COURSE PPTS: Structured Inline Preview (PPTX/PPT/DOCX/DOC/XLSX/CSV/TXT)
+        // =====================================================================
+        case 'course-ppts-preview':
+            $currentUser = require_auth();
+            $pptId = (int)($_GET['id'] ?? 0);
+            if ($pptId < 1) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid presentation ID required']);
+                break;
+            }
+
+            $stmt = $mysqli->prepare("SELECT * FROM mdl_course_ppts WHERE id = ? LIMIT 1");
+            $stmt->bind_param('i', $pptId);
+            $stmt->execute();
+            $ppt = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if (!$ppt) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Presentation not found']);
+                break;
+            }
+
+            $courseId = (int)$ppt['course_id'];
+            if (!can_user_access_course($mysqli, $currentUser, $courseId, false)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Access denied. You do not have permission to preview files for this course.']);
+                break;
+            }
+
+            $storageDir = realpath('/var/www/moodledata/course_ppts');
+            $storedFilename = basename((string)($ppt['stored_filename'] ?? ''));
+            $fullPath = $storageDir ? ($storageDir . '/' . $storedFilename) : '';
+            $realPath = $fullPath ? realpath($fullPath) : false;
+
+            if (!$storageDir || !$storedFilename || !$realPath || !str_starts_with($realPath, $storageDir) || !is_file($realPath)) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Attached file not found on storage']);
+                break;
+            }
+
+            $origName = (string)($ppt['original_filename'] ?? $storedFilename);
+            $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+            $officeExts = ['ppt', 'pptx', 'doc', 'docx', 'xls', 'xlsx', 'odp', 'odt', 'ods', 'rtf'];
+            $wantPdfStream = (($_GET['format'] ?? '') === 'pdf');
+
+            // Exact 1:1 Office -> PDF rendering via LibreOffice when installed
+            if (in_array($ext, $officeExts, true)) {
+                $sofficeBin = '';
+                foreach (['/usr/bin/soffice', '/usr/bin/libreoffice'] as $cand) {
+                    if (is_executable($cand)) {
+                        $sofficeBin = $cand;
+                        break;
+                    }
+                }
+                if ($sofficeBin !== '') {
+                    $pdfCacheDir = $storageDir . '/_pdf_cache';
+                    if (!is_dir($pdfCacheDir)) {
+                        @mkdir($pdfCacheDir, 0770, true);
+                    }
+                    $cacheHash = md5($storedFilename . '_' . filesize($realPath) . '_' . filemtime($realPath));
+                    $cachedPdfPath = $pdfCacheDir . '/' . $cacheHash . '.pdf';
+
+                    if ((!is_file($cachedPdfPath) || filesize($cachedPdfPath) < 100) && function_exists('exec')) {
+                        $tmpOutDir = $pdfCacheDir . '/tmp_' . $cacheHash;
+                        if (!is_dir($tmpOutDir)) @mkdir($tmpOutDir, 0770, true);
+                        $cmd = 'HOME=/tmp ' . escapeshellarg($sofficeBin) . ' --headless --nologo --nofirststartwizard --norestore --convert-to pdf --outdir ' . escapeshellarg($tmpOutDir) . ' ' . escapeshellarg($realPath) . ' 2>&1';
+                        @exec($cmd, $outLines, $exitCode);
+                        $baseNoExt = pathinfo($realPath, PATHINFO_FILENAME);
+                        $genPdf = $tmpOutDir . '/' . $baseNoExt . '.pdf';
+                        if (is_file($genPdf) && filesize($genPdf) > 100) {
+                            @rename($genPdf, $cachedPdfPath);
+                        }
+                        // Cleanup temp conversion directory
+                        foreach (@glob($tmpOutDir . '/*') ?: [] as $tf) { @unlink($tf); }
+                        @rmdir($tmpOutDir);
+                    }
+
+                    if (is_file($cachedPdfPath) && filesize($cachedPdfPath) > 100) {
+                        if ($wantPdfStream) {
+                            $safePdfName = preg_replace('/[^\w\.\-\s\(\)\[\]]/', '_', pathinfo($origName, PATHINFO_FILENAME)) . '.pdf';
+                            header('Content-Type: application/pdf', true);
+                            header('Content-Disposition: inline; filename="' . $safePdfName . '"', true);
+                            header('Content-Length: ' . filesize($cachedPdfPath));
+                            header('X-Frame-Options: SAMEORIGIN', true);
+                            header('Cache-Control: no-store, no-cache, must-revalidate', true);
+                            header('X-Content-Type-Options: nosniff');
+                            readfile($cachedPdfPath);
+                            exit;
+                        }
+                        echo json_encode([
+                            'status' => 'success',
+                            'data' => [
+                                'preview_type' => 'pdf',
+                                'filename' => $origName,
+                                'pdf_url' => '/api/course-ppts/' . $pptId . '/preview?format=pdf&_t=' . filemtime($realPath)
+                            ]
+                        ]);
+                        break;
+                    }
+                }
+            }
+
+            if ($ext === 'pptx') {
+                require_once __DIR__ . '/pptx_preview.php';
+                $visual = build_pptx_visual_preview($realPath, $origName);
+                if ($visual !== null && !empty($visual['slides'])) {
+                    echo json_encode([
+                        'status' => 'success',
+                        'data' => $visual
+                    ]);
+                    break;
+                }
+            }
+
+            if ($ext === 'docx' && class_exists('ZipArchive')) {
+                $zip = new ZipArchive();
+                if ($zip->open($realPath) === true) {
+                    $docXml = $zip->getFromName('word/document.xml');
+                    $zip->close();
+                    $paragraphs = [];
+                    if ($docXml !== false) {
+                        $doc = new DOMDocument();
+                        if (@$doc->loadXML($docXml)) {
+                            foreach ($doc->getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'p') as $pNode) {
+                                $line = '';
+                                foreach ($pNode->getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 't') as $tNode) {
+                                    $line .= $tNode->textContent;
+                                }
+                                $line = trim(preg_replace('/\s+/', ' ', $line));
+                                if ($line !== '') {
+                                    $paragraphs[] = $line;
+                                }
+                            }
+                        }
+                    }
+                    echo json_encode([
+                        'status' => 'success',
+                        'data' => [
+                            'preview_type' => 'document',
+                            'filename' => $origName,
+                            'paragraphs' => $paragraphs
+                        ]
+                    ]);
+                    break;
+                }
+            }
+
+            if (in_array($ext, ['xlsx', 'xls', 'csv', 'tsv'], true)) {
+                $rows = parse_spreadsheet_rows($realPath, $ext);
+                $limitedRows = array_slice($rows, 0, 500);
+                echo json_encode([
+                    'status' => 'success',
+                    'data' => [
+                        'preview_type' => 'table',
+                        'filename' => $origName,
+                        'total_rows' => count($rows),
+                        'rows' => $limitedRows
+                    ]
+                ]);
+                break;
+            }
+
+            if (in_array($ext, ['ppt', 'doc'], true)) {
+                $rawBytes = @file_get_contents($realPath, false, null, 0, 4 * 1024 * 1024);
+                $lines = [];
+                if ($rawBytes !== false) {
+                    if (preg_match_all('/(?:[\x20-\x7E]\x00){4,}/', $rawBytes, $u16Matches)) {
+                        foreach ($u16Matches[0] as $seq) {
+                            $txt = trim(@iconv('UTF-16LE', 'UTF-8//IGNORE', $seq) ?: '');
+                            if (strlen($txt) >= 4 && preg_match('/[A-Za-z0-9]{2,}/', $txt)) {
+                                $lines[] = $txt;
+                            }
+                        }
+                    }
+                    if (empty($lines) && preg_match_all('/[\x20-\x7E]{6,}/', $rawBytes, $ascMatches)) {
+                        foreach ($ascMatches[0] as $seq) {
+                            $txt = trim($seq);
+                            if (strlen($txt) >= 6 && !preg_match('/^(Root Entry|PowerPoint Document|WordDocument|SummaryInformation)/i', $txt)) {
+                                $lines[] = $txt;
+                            }
+                        }
+                    }
+                }
+                $lines = array_values(array_unique(array_slice($lines, 0, 300)));
+                echo json_encode([
+                    'status' => 'success',
+                    'data' => [
+                        'preview_type' => 'document',
+                        'filename' => $origName,
+                        'paragraphs' => !empty($lines) ? $lines : ['Preview extracted no readable text blocks from this legacy binary document.']
+                    ]
+                ]);
+                break;
+            }
+
+            $rawText = @file_get_contents($realPath, false, null, 0, 512 * 1024);
+            $isTextLike = ($rawText !== false && !preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $rawText));
+            echo json_encode([
+                'status' => 'success',
+                'data' => [
+                    'preview_type' => $isTextLike ? 'text' : 'unsupported',
+                    'filename' => $origName,
+                    'text' => $isTextLike ? $rawText : ''
+                ]
+            ]);
+            break;
 
         // =====================================================================
         // COURSE PPTS: Stream Presentation Video / Audio Media File
@@ -6922,6 +7134,7 @@ try {
             header('X-Content-Type-Options: nosniff');
             readfile($realPath);
             exit;
+
 
         case 'commanders-delete':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {

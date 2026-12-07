@@ -112,8 +112,8 @@
                 </div>
 
                 <div class="wifi-lock-directive">
-                    <strong>RESTRICTED DEFENCE AIR-GAP POLICY (CERT-In / ACG)</strong><br>
-                    Instructional content, tactical lectures, and assessments are legally restricted to the designated military Wi-Fi network. Reconnect your device to the designated Wi-Fi access point to resume training.
+                    <strong>LOCAL NETWORK ACCESS POLICY</strong><br>
+                    Instructional content, lectures, and assessments are accessible only on the designated local network. Reconnect your device to the designated Wi-Fi access point to resume training.
                 </div>
 
                 <div class="wifi-lock-actions">

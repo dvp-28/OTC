@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // ============================================================
 async function checkSession() {
     try {
-        const res = await fetch('/api/session');
+        const res = await fetch('/api/session', { cache: 'no-store' });
         const data = await res.json();
         if (data.status === 'success' && data.data) {
             currentUser = data.data;
@@ -91,7 +91,7 @@ async function checkSession() {
             }
             initPortal();
         } else {
-            window.location.href = '/login.html';
+            window.location.replace('/login.html');
         }
     } catch (e) {
         window.location.href = '/login.html';
@@ -311,6 +311,31 @@ function initPortal() {
     setupTabs();
     setupFilters();
     setupVideoPlayerEvents();
+
+    // Prevent browser Back button from navigating back to Login page after authentication
+    if (window.history && typeof window.history.replaceState === 'function') {
+        try {
+            window.history.replaceState({ lmsAuth: true }, '', window.location.href);
+            window.history.pushState({ lmsAuth: true }, '', window.location.href);
+            if (!window._lmsPopstateBound) {
+                window._lmsPopstateBound = true;
+                window.addEventListener('popstate', () => {
+                    if (typeof currentUser !== 'undefined' && currentUser) {
+                        window.history.pushState({ lmsAuth: true }, '', window.location.href);
+                    }
+                });
+                const armHistoryGuardOnGesture = () => {
+                    if (typeof currentUser !== 'undefined' && currentUser) {
+                        try {
+                            window.history.pushState({ lmsAuth: true }, '', window.location.href);
+                        } catch (_) {}
+                    }
+                };
+                window.addEventListener('pointerdown', armHistoryGuardOnGesture, { once: true });
+                window.addEventListener('keydown', armHistoryGuardOnGesture, { once: true });
+            }
+        } catch (_) {}
+    }
     loadDashboardData();
     loadCourses();
     loadAcademicYears();
@@ -343,7 +368,7 @@ function updateOfficerWatermark() {
     const userRole = esc(currentUser.role || 'Officer');
     const uName = esc(currentUser.username || '').toUpperCase();
     const full = esc(`${currentUser.firstname || ''} ${currentUser.lastname || ''}`);
-    const text = `RESTRICTED DEFENCE USE ONLY // ${uName} (${full} - ${userRole}) // OTC AMC CENTRE // ${now}`;
+    const text = `DRONACHARYA LMS // ${uName} (${full} - ${userRole}) // OTC AMC CENTRE // ${now}`;
     wm.innerHTML = `
         <div style="transform: rotate(-12deg); transform-origin: center; white-space: nowrap; margin-left: -5%;">${text}</div>
         <div style="transform: rotate(-12deg); transform-origin: center; white-space: nowrap; margin-left: 10%;">${text}</div>
@@ -2943,8 +2968,9 @@ function renderTheaterAttachmentBar(ppt) {
     }
 }
 
-async function viewActiveChapterFile() {
-    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === parseInt(activePlayingPptId, 10));
+async function viewActiveChapterFile(pptIdOverride = null) {
+    const targetId = pptIdOverride ? parseInt(pptIdOverride, 10) : parseInt(activePlayingPptId, 10);
+    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === targetId);
     if (!ppt || !ppt.original_filename || ppt.has_file === false) {
         showToast('No attached file available to view', 'warning');
         return;
@@ -2956,38 +2982,332 @@ async function viewActiveChapterFile() {
 
     if (nameEl) nameEl.textContent = ppt.original_filename;
     const ext = ppt.original_filename.includes('.') ? ppt.original_filename.split('.').pop().toLowerCase() : '';
-    const inlineUrl = `/api/course-ppts/${ppt.id}/download?type=file&inline=1`;
+    const inlineUrl = `/api/course-ppts/${ppt.id}/download?type=file&inline=1&_t=${Date.now()}`;
+    const isStudentViewer = !!(currentUser && currentUser.role === 'student');
+    const pdfViewerHash = isStudentViewer ? '#toolbar=0&navpanes=0' : '';
 
     if (ext === 'pdf') {
-        bodyEl.innerHTML = `<iframe src="${inlineUrl}" style="width: 100%; height: 65vh; border: none; border-radius: 8px; background: #fff;" title="${esc(ppt.original_filename)}"></iframe>`;
-    } else if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) {
+        bodyEl.innerHTML = `<iframe src="${inlineUrl}${pdfViewerHash}" style="width: 100%; height: 100%; min-height: 520px; border: none; border-radius: 8px; background: #fff; align-self: stretch;" title="${esc(ppt.original_filename)}"></iframe>`;
+        modal.classList.add('visible');
+        return;
+    }
+
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
         bodyEl.innerHTML = `<img src="${inlineUrl}" alt="${esc(ppt.original_filename)}" style="max-width: 100%; max-height: 65vh; object-fit: contain; border-radius: 8px;">`;
-    } else if (['txt', 'csv', 'log', 'md', 'json'].includes(ext)) {
+        modal.classList.add('visible');
+        return;
+    }
+
+    if (['txt', 'log', 'md', 'json', 'xml'].includes(ext)) {
         bodyEl.innerHTML = '<div style="padding: 1.5rem; color: var(--text-muted); font-size: 0.88rem;">Loading file preview...</div>';
         modal.classList.add('visible');
         try {
             const res = await fetch(inlineUrl);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
             const text = await res.text();
             bodyEl.innerHTML = `<pre style="width: 100%; margin: 0; padding: 1.25rem; font-size: 0.84rem; color: var(--text-main); white-space: pre-wrap; word-break: break-word; align-self: flex-start;">${esc(text)}</pre>`;
         } catch (err) {
             bodyEl.innerHTML = '<div style="margin: 1.5rem; padding: 0.65rem 1rem; background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; border-radius: 8px; font-weight: 600;">Failed to load file preview.</div>';
         }
         return;
-    } else {
-        bodyEl.innerHTML = `
-            <div style="text-align: center; padding: 2.5rem 1.5rem; max-width: 440px;">
-                <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--gold-light); margin-bottom: 0.75rem;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-                <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.35rem; word-break: break-word;">${esc(ppt.original_filename)}</div>
-                <div style="font-size: 0.82rem; color: var(--text-muted);">
-                    ${esc(ppt.file_type || 'FILE')}${ppt.file_size_formatted ? ' • ' + esc(ppt.file_size_formatted) : ''}<br>
-                    Browser inline preview is not supported for this file format.
-                </div>
-            </div>
-        `;
     }
+
+    if (['ppt', 'pptx', 'doc', 'docx', 'xls', 'xlsx', 'odp', 'odt', 'ods', 'rtf', 'csv', 'tsv'].includes(ext)) {
+        bodyEl.innerHTML = '<div style="padding: 2rem; color: var(--text-muted); font-size: 0.9rem;">Rendering document preview...</div>';
+        modal.classList.add('visible');
+        try {
+            const res = await fetch(`/api/course-ppts/${ppt.id}/preview?_t=${Date.now()}`);
+            const json = await res.json();
+            if (!res.ok || json.status !== 'success' || !json.data) {
+                throw new Error(json.message || 'Preview unavailable');
+            }
+            const pData = json.data;
+            if (pData.preview_type === 'pdf' && pData.pdf_url) {
+                bodyEl.innerHTML = `<iframe src="${pData.pdf_url}${pdfViewerHash}" style="width: 100%; height: 100%; min-height: 520px; border: none; border-radius: 8px; background: #fff; align-self: stretch;" title="${esc(ppt.original_filename)}"></iframe>`;
+                return;
+            }
+            if (pData.preview_type === 'visual_slides' || pData.preview_type === 'slides') {
+                const slides = Array.isArray(pData.slides) ? pData.slides : [];
+                if (slides.length === 0) {
+                    bodyEl.innerHTML = '<div style="padding: 2rem; color: var(--text-muted);">No slide content found in this presentation.</div>';
+                    return;
+                }
+                const isVisual = pData.preview_type === 'visual_slides';
+                const aspectRatio = Number(pData.aspect_ratio) > 0 ? Number(pData.aspect_ratio) : (16 / 9);
+                const logicalW = 1280;
+                const logicalH = Math.round(logicalW / aspectRatio);
+                const thumbScale = (154 / logicalW).toFixed(5);
+                window._activePptPreviewSlides = slides;
+                window._activePptSlideIdx = 0;
+                window._activePptPreviewMeta = {
+                    isVisual,
+                    logicalW,
+                    logicalH,
+                    media: pData.media || {}
+                };
+
+                bodyEl.innerHTML = `
+                    <div class="ppt-viewer-shell">
+                        <div class="ppt-thumb-rail" id="ppt-viewer-thumb-rail">
+                            ${slides.map((sl, idx) => `
+                                <button type="button" class="ppt-thumb-item ${idx === 0 ? 'active' : ''}" data-slide-idx="${idx}" onclick="selectPptPreviewSlide(${idx})" title="${esc(sl.title || ('Slide ' + (idx + 1)))}">
+                                    <span class="ppt-thumb-num">${sl.number || (idx + 1)}</span>
+                                    <div class="ppt-thumb-preview" style="aspect-ratio: ${aspectRatio};">
+                                        ${isVisual
+                                            ? `<div style="position:absolute; left:0; top:0; width:${logicalW}px; height:${logicalH}px; transform:scale(${thumbScale}); transform-origin:top left; pointer-events:none;">${buildVisualPptSlideHtml(sl, pData.media || {}, logicalW, logicalH)}</div>`
+                                            : `<div style="padding:0.3rem;"><div class="ppt-thumb-title">${esc(sl.title || ('Slide ' + (idx + 1)))}</div></div>`}
+                                    </div>
+                                </button>
+                            `).join('')}
+                        </div>
+                        <div class="ppt-stage-wrap">
+                            <div class="ppt-stage-canvas" id="ppt-viewer-stage-canvas"></div>
+                            <div class="ppt-stage-footer">
+                                <button type="button" class="ppt-nav-btn" id="btn-ppt-prev-slide" onclick="stepPptPreviewSlide(-1)">&laquo; Previous</button>
+                                <span id="ppt-slide-counter" style="font-weight: 600;">Slide 1 of ${slides.length}</span>
+                                <button type="button" class="ppt-nav-btn" id="btn-ppt-next-slide" onclick="stepPptPreviewSlide(1)">Next &raquo;</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                if (!window._pptViewerKeyBound) {
+                    window._pptViewerKeyBound = true;
+                    document.addEventListener('keydown', (ev) => {
+                        const viewer = document.getElementById('modal-chapter-file-viewer');
+                        if (!viewer || !viewer.classList.contains('visible')) return;
+                        if (!document.getElementById('ppt-viewer-stage-canvas')) return;
+                        if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') {
+                            ev.preventDefault();
+                            stepPptPreviewSlide(1);
+                        } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') {
+                            ev.preventDefault();
+                            stepPptPreviewSlide(-1);
+                        }
+                    });
+                    window.addEventListener('resize', () => {
+                        const viewer = document.getElementById('modal-chapter-file-viewer');
+                        if (viewer && viewer.classList.contains('visible') && document.getElementById('ppt-viewer-stage-canvas')) {
+                            selectPptPreviewSlide(window._activePptSlideIdx || 0);
+                        }
+                    });
+                }
+                requestAnimationFrame(() => selectPptPreviewSlide(0));
+            } else if (pData.preview_type === 'document') {
+                const paras = Array.isArray(pData.paragraphs) ? pData.paragraphs : [];
+                bodyEl.innerHTML = `
+                    <div style="width: 100%; padding: 1.25rem 1.5rem; align-self: flex-start; box-sizing: border-box;">
+                        ${paras.length > 0
+                            ? paras.map(p => `<p style="margin: 0 0 0.65rem 0; font-size: 0.88rem; line-height: 1.6; color: var(--text-main);">${esc(p)}</p>`).join('')
+                            : '<div style="color: var(--text-muted);">No readable text found in document.</div>'}
+                    </div>
+                `;
+            } else if (pData.preview_type === 'table') {
+                const rows = Array.isArray(pData.rows) ? pData.rows : [];
+                if (rows.length === 0) {
+                    bodyEl.innerHTML = '<div style="padding: 2rem; color: var(--text-muted);">No rows found in spreadsheet.</div>';
+                    return;
+                }
+                const headerRow = rows[0] || [];
+                const dataRows = rows.slice(1);
+                bodyEl.innerHTML = `
+                    <div style="width: 100%; overflow: auto; align-self: flex-start;">
+                        <table class="bulk-preview-table" style="width: 100%; border-collapse: collapse; font-size: 0.8rem;">
+                            <thead>
+                                <tr>${headerRow.map(h => `<th style="padding: 0.55rem 0.75rem; text-align: left; border-bottom: 1px solid var(--border-subtle);">${esc(String(h ?? ''))}</th>`).join('')}</tr>
+                            </thead>
+                            <tbody>
+                                ${dataRows.map(r => `<tr>${(Array.isArray(r) ? r : Object.values(r || {})).map(c => `<td style="padding: 0.45rem 0.75rem; border-bottom: 1px solid var(--border-subtle);">${esc(String(c ?? ''))}</td>`).join('')}</tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            } else if (pData.preview_type === 'text') {
+                bodyEl.innerHTML = `<pre style="width: 100%; margin: 0; padding: 1.25rem; font-size: 0.84rem; color: var(--text-main); white-space: pre-wrap; word-break: break-word; align-self: flex-start;">${esc(pData.text || '')}</pre>`;
+            } else {
+                bodyEl.innerHTML = `
+                    <div style="text-align: center; padding: 2.5rem 1.5rem; max-width: 440px;">
+                        <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--gold-light); margin-bottom: 0.75rem;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+                        <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.35rem; word-break: break-word;">${esc(ppt.original_filename)}</div>
+                        <div style="font-size: 0.82rem; color: var(--text-muted);">Browser inline preview is not supported for this file format.</div>
+                    </div>
+                `;
+            }
+        } catch (err) {
+            bodyEl.innerHTML = `<div style="margin: 1.5rem; padding: 0.65rem 1rem; background: #dc2626; color: #ffffff; border: 1px solid #b91c1c; border-radius: 8px; font-weight: 600;">${esc(err.message || 'Failed to preview attached file.')}</div>`;
+        }
+        return;
+    }
+
+    bodyEl.innerHTML = `
+        <div style="text-align: center; padding: 2.5rem 1.5rem; max-width: 440px;">
+            <svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--gold-light); margin-bottom: 0.75rem;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+            <div style="font-size: 0.98rem; font-weight: 700; color: var(--text-main); margin-bottom: 0.35rem; word-break: break-word;">${esc(ppt.original_filename)}</div>
+            <div style="font-size: 0.82rem; color: var(--text-muted);">
+                ${esc(ppt.file_type || 'FILE')}${ppt.file_size_formatted ? ' • ' + esc(ppt.file_size_formatted) : ''}<br>
+                Browser inline preview is not supported for this file format.
+            </div>
+        </div>
+    `;
     modal.classList.add('visible');
 }
 window.viewActiveChapterFile = viewActiveChapterFile;
+
+function buildVisualPptSlideHtml(sl, mediaMap, logicalW, logicalH) {
+    const bg = sl.bg || '#FFFFFF';
+    const elements = Array.isArray(sl.elements) ? sl.elements : [];
+    const alignMap = { ctr: 'center', r: 'right', l: 'left', just: 'justify' };
+    const valignMap = { center: 'center', bottom: 'flex-end', top: 'flex-start' };
+
+    const itemsHtml = elements.map(el => {
+        if (el.kind === 'image') {
+            const src = mediaMap[el.media_key];
+            if (!src) return '';
+            return `<img src="${src}" alt="Slide element" style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; object-fit:contain; pointer-events:none;">`;
+        }
+        if (el.kind === 'line') {
+            const col = el.border_color || '#22272E';
+            const bw = Math.max(1, Number(el.border_width) || 1);
+            if (el.h === 0 || el.h < 0.4) {
+                return `<div style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:0; border-top:${bw}px solid ${col}; pointer-events:none;"></div>`;
+            }
+            return `<div style="position:absolute; left:${el.x}%; top:${el.y}%; width:0; height:${el.h}%; border-left:${bw}px solid ${col}; pointer-events:none;"></div>`;
+        }
+        if (el.kind === 'table') {
+            const rowsHtml = (Array.isArray(el.rows) ? el.rows : []).map(row =>
+                `<tr>${row.map(c => `<td style="border:1px solid #cbd5e1; padding:4px 6px; font-size:12px; color:#1e293b; ${c.fill ? 'background:' + c.fill + ';' : ''}">${esc(c.text || '')}</td>`).join('')}</tr>`
+            ).join('');
+            return `<table style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; border-collapse:collapse; table-layout:fixed;"><tbody>${rowsHtml}</tbody></table>`;
+        }
+        if (el.kind === 'shape') {
+            if (el.shape === 'leftRightArrow' && el.fill) {
+                return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; pointer-events:none;"><polygon points="0,50 7,0 7,30 93,30 93,0 100,50 93,100 93,70 7,70 7,100" fill="${el.fill}"/></svg>`;
+            }
+            if (el.shape === 'rightArrow' && el.fill) {
+                return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; pointer-events:none;"><polygon points="0,30 85,30 85,0 100,50 85,100 85,70 0,70" fill="${el.fill}"/></svg>`;
+            }
+            if (el.shape === 'leftArrow' && el.fill) {
+                return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; pointer-events:none;"><polygon points="0,50 15,0 15,30 100,30 100,70 15,70 15,100" fill="${el.fill}"/></svg>`;
+            }
+            if (el.shape === 'rtTriangle' && el.fill) {
+                let pts = '0,0 100,100 0,100';
+                if (el.flipH && el.flipV) pts = '100,100 0,0 100,0';
+                else if (el.flipH) pts = '100,0 0,100 100,100';
+                else if (el.flipV) pts = '0,100 100,0 0,0';
+                return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; pointer-events:none;"><polygon points="${pts}" fill="${el.fill}"/></svg>`;
+            }
+
+            let radius = '0px';
+            if (el.shape === 'ellipse') radius = '50%';
+            else if (el.shape === 'roundRect' || el.shape === 'round1Rect') radius = '8px';
+
+            const bgStyle = el.fill ? `background:${el.fill};` : '';
+            const borderStyle = (el.border_color && el.border_width > 0)
+                ? `border:${el.border_width}px solid ${el.border_color};`
+                : '';
+            const jc = valignMap[el.valign] || 'flex-start';
+            const padArr = Array.isArray(el.pad) && el.pad.length === 4 ? el.pad : [5, 10, 5, 10];
+            const padStyle = `padding:${padArr[0]}px ${padArr[1]}px ${padArr[2]}px ${padArr[3]}px;`;
+
+            const parasHtml = (Array.isArray(el.paragraphs) ? el.paragraphs : []).map(p => {
+                const ta = alignMap[p.align] || 'left';
+                const marL = Number(p.marL) || 0;
+                const indent = Number(p.indent) || 0;
+                const spcAft = Number(p.spcAft) ? Math.round(Number(p.spcAft) * 1.333) : 4;
+                const spcBef = Number(p.spcBef) ? Math.round(Number(p.spcBef) * 1.333) : 0;
+
+                const runsHtml = (Array.isArray(p.runs) ? p.runs : []).map(r => {
+                    const px = Math.max(8, Math.round((Number(r.sz) || 14) * 1.333));
+                    const fw = r.bold ? '700' : '400';
+                    const fs = r.italic ? 'italic' : 'normal';
+                    const col = r.color || '#1e293b';
+                    return `<span style="font-size:${px}px; font-weight:${fw}; font-style:${fs}; color:${col}; white-space:pre-wrap;">${esc(r.text || '')}</span>`;
+                }).join('');
+
+                let bulletHtml = '';
+                if (p.bullet) {
+                    const firstRun = (p.runs && p.runs[0]) ? p.runs[0] : {};
+                    const bPx = Math.max(10, Math.round((Number(firstRun.sz) || 14) * 1.333));
+                    const bCol = firstRun.color || '#1e293b';
+                    const bChar = p.buChar || (Number(p.lvl) > 0 ? '◦' : '•');
+                    const gapPx = indent < 0 ? Math.max(6, Math.abs(indent) - 10) : 8;
+                    bulletHtml = `<span style="display:inline-block; min-width:${gapPx}px; font-size:${bPx}px; color:${bCol};">${esc(bChar)}</span>`;
+                }
+
+                return `<div style="text-align:${ta}; line-height:1.28; margin:${spcBef}px 0 ${spcAft}px ${marL}px; text-indent:${indent}px; width:calc(100% - ${marL}px);">${bulletHtml}${runsHtml}</div>`;
+            }).join('');
+
+            return `<div style="position:absolute; left:${el.x}%; top:${el.y}%; width:${el.w}%; height:${el.h}%; ${bgStyle} ${borderStyle} border-radius:${radius}; box-sizing:border-box; ${padStyle} display:flex; flex-direction:column; justify-content:${jc}; overflow:visible;">${parasHtml}</div>`;
+        }
+        return '';
+    }).join('');
+
+    return `<div class="ppt-visual-canvas" style="width:${logicalW}px; height:${logicalH}px; background:${bg};">${itemsHtml}</div>`;
+}
+
+function selectPptPreviewSlide(index) {
+    const slides = window._activePptPreviewSlides || [];
+    if (!slides.length) return;
+    const idx = Math.min(Math.max(0, parseInt(index, 10) || 0), slides.length - 1);
+    window._activePptSlideIdx = idx;
+
+    const sl = slides[idx];
+    const meta = window._activePptPreviewMeta || { isVisual: false, logicalW: 1280, logicalH: 720, media: {} };
+    const stage = document.getElementById('ppt-viewer-stage-canvas');
+    if (stage) {
+        if (meta.isVisual) {
+            const availW = Math.max(320, (stage.clientWidth || 880) - 32);
+            const availH = Math.max(200, (stage.clientHeight || 500) - 28);
+            const scale = Math.min(availW / meta.logicalW, availH / meta.logicalH, 1.0);
+            const dispW = Math.round(meta.logicalW * scale);
+            const dispH = Math.round(meta.logicalH * scale);
+            stage.innerHTML = `
+                <div class="ppt-visual-stage-frame" style="width:${dispW}px; height:${dispH}px;">
+                    <div style="width:${meta.logicalW}px; height:${meta.logicalH}px; transform:scale(${scale}); transform-origin:top left;">
+                        ${buildVisualPptSlideHtml(sl, meta.media || {}, meta.logicalW, meta.logicalH)}
+                    </div>
+                </div>
+            `;
+        } else {
+            stage.innerHTML = `
+                <div class="ppt-slide-card">
+                    <div class="ppt-slide-card-header">${esc(sl.title || ('Slide ' + (idx + 1)))}</div>
+                    ${Array.isArray(sl.paragraphs) && sl.paragraphs.length > 0 ? `
+                        <ul class="ppt-slide-card-list">
+                            ${sl.paragraphs.map(line => `<li>${esc(line)}</li>`).join('')}
+                        </ul>
+                    ` : ''}
+                    ${Array.isArray(sl.images) && sl.images.length > 0 ? `
+                        <div class="ppt-slide-card-images">
+                            ${sl.images.map(src => `<img src="${src}" alt="Slide ${sl.number || (idx + 1)} visual">`).join('')}
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+        }
+    }
+
+    document.querySelectorAll('#ppt-viewer-thumb-rail .ppt-thumb-item').forEach((el, tIdx) => {
+        const isActive = tIdx === idx;
+        el.classList.toggle('active', isActive);
+        if (isActive && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+    });
+
+    const counter = document.getElementById('ppt-slide-counter');
+    if (counter) counter.textContent = `Slide ${idx + 1} of ${slides.length}`;
+    const prevBtn = document.getElementById('btn-ppt-prev-slide');
+    const nextBtn = document.getElementById('btn-ppt-next-slide');
+    if (prevBtn) prevBtn.disabled = idx <= 0;
+    if (nextBtn) nextBtn.disabled = idx >= slides.length - 1;
+}
+window.selectPptPreviewSlide = selectPptPreviewSlide;
+
+function stepPptPreviewSlide(delta) {
+    const current = window._activePptSlideIdx || 0;
+    selectPptPreviewSlide(current + delta);
+}
+window.stepPptPreviewSlide = stepPptPreviewSlide;
 
 function downloadActiveChapterFile(event) {
     if (currentUser && currentUser.role === 'student') {
@@ -3219,7 +3539,7 @@ function renderCoursePpts(ppts, canUpload) {
                     <th class="th-sortable ${classroomSortField === 'modified' ? 'sort-active' : ''}" style="width: 180px; min-width: 160px; text-align: left;" onclick="toggleClassroomSort('modified')" title="Sort by Modified Date">
                         <span>Modified</span><span class="sort-indicator">${modSortIcon}</span>
                     </th>
-                    ${!isStudentUser ? '<th style="width: 110px; white-space: nowrap; text-align: center;">Action</th>' : ''}
+                    <th style="width: 110px; white-space: nowrap; text-align: center;">Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -3263,14 +3583,17 @@ function renderCoursePpts(ppts, canUpload) {
                         <span class="ppt-time-val" data-raw-time="${rawModTime}">${esc(formatDateTime(rawModTime))}</span>
                     </div>
                 </td>
-                ${!isStudentUser ? `
-                <td style="width: 110px; white-space: nowrap; text-align: center;">
+                <td style="width: ${isStudentUser ? '70px' : '145px'}; white-space: nowrap; text-align: center;">
                     <div style="display: flex; align-items: center; justify-content: center; gap: 0.45rem;">
+                        <button type="button" class="btn-card btn-table-action" onclick="viewActiveChapterFile(${pId})" ${hasAttachedFile ? '' : 'disabled'} style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; ${hasAttachedFile ? '' : 'opacity: 0.4; cursor: not-allowed;'}" title="${hasAttachedFile ? 'View Attached File' : 'No attached file'}" aria-label="View Attached File">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                        </button>
                         ${canUpload ? `
                         <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${pId})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit Chapter" aria-label="Edit Chapter">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
                         ` : ''}
+                        ${!isStudentUser ? `
                         <div class="download-dropdown-wrap">
                             <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${pId}" onclick="toggleDownloadDropdown(${pId}, event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
@@ -3291,9 +3614,9 @@ function renderCoursePpts(ppts, canUpload) {
                                 </button>
                             </div>
                         </div>
+                        ` : ''}
                     </div>
                 </td>
-                ` : ''}
             </tr>
         `;
     });
@@ -5588,10 +5911,19 @@ async function openEditCourseModal(preselect) {
         adminSelect.value = c.course_admin_id ? String(c.course_admin_id) : '0';
     }
 
+    const delBtn = document.getElementById('btn-edit-course-delete-icon');
+    if (delBtn) {
+        const isCourseAdmin = currentUser && currentUser.role === 'courseadmin';
+        delBtn.style.display = isCourseAdmin ? 'none' : 'inline-flex';
+    }
+
     document.getElementById('modal-edit-course').classList.add('visible');
 }
 
 function handleDeleteFromEditModal() {
+    if (currentUser && currentUser.role === 'courseadmin') {
+        return;
+    }
     const courseId = parseInt(document.getElementById('edit-course-id').value);
     const c = courses.find(item => parseInt(item.id) === courseId);
     const courseName = c ? c.fullname : 'this course';
