@@ -7283,8 +7283,8 @@ try {
             }
 
             $currentList = [];
-            // Check baseline 1.jpg in frontend/currentcomd/
-            if (!in_array(1, $hiddenBaseIds, true) && (file_exists(__DIR__ . '/../frontend/currentcomd/1.jpg') || file_exists('/var/www/html/frontend/currentcomd/1.jpg') || file_exists('frontend/currentcomd/1.jpg'))) {
+            // Baseline current commander (1.jpg served by frontend proxy at currentcomd/1.jpg)
+            if (!in_array(1, $hiddenBaseIds, true)) {
                 $currentList[] = [
                     'id' => 1,
                     'base_id' => 1,
@@ -7369,7 +7369,7 @@ try {
 
             // Baseline commander
             if ($targetId === 1 || ($body['type'] ?? '') === 'base') {
-                $destPath = realpath(__DIR__ . '/../frontend/currentcomd/1.jpg') ?: 'frontend/currentcomd/1.jpg';
+                $destPath = realpath('/var/www/frontend/currentcomd/1.jpg') ?: (realpath(__DIR__ . '/../frontend/currentcomd/1.jpg') ?: 'frontend/currentcomd/1.jpg');
                 $stmt = $mysqli->prepare("INSERT INTO mdl_otc_current_commanders (title, sub_title, banner_title, bio_data, filename, storage_path, mime_type, uploaded_by, timecreated) VALUES (?, ?, ?, ?, '1.jpg', ?, 'image/jpeg', ?, UNIX_TIMESTAMP())");
                 $stmt->bind_param('sssssi', $newTitle, $newSubTitle, $newBanner, $newBio, $destPath, $userId);
                 $stmt->execute();
