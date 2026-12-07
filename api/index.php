@@ -670,8 +670,8 @@ function save_chapter_attachment_file(array $file, int $courseId, string $storag
     if ($file['error'] !== UPLOAD_ERR_OK) {
         return ['error' => 'File upload failed with error code ' . $file['error'], 'code' => 400];
     }
-    if ($file['size'] > 50 * 1024 * 1024) {
-        return ['error' => 'File exceeds 50MB limit', 'code' => 400];
+    if ($file['size'] > 100 * 1024 * 1024) {
+        return ['error' => 'File exceeds 100MB limit', 'code' => 400];
     }
 
     $origFilename = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($file['name']));
@@ -5884,10 +5884,10 @@ try {
                     break;
                 }
 
-                if ($mFile['size'] > 256 * 1024 * 1024) {
+                if ($mFile['size'] > 3 * 1024 * 1024 * 1024) {
                     if ($hasPptFile) @unlink($destinationPath);
                     http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Media file exceeds 256MB limit']);
+                    echo json_encode(['status' => 'error', 'message' => 'Media file exceeds 3GB limit']);
                     break;
                 }
 
@@ -6172,9 +6172,9 @@ try {
 
             if ($hasNewMediaFile) {
                 $mFile = $_FILES['media_file'];
-                if ($mFile['size'] > 250 * 1024 * 1024) {
+                if ($mFile['size'] > 3 * 1024 * 1024 * 1024) {
                     http_response_code(400);
-                    echo json_encode(['status' => 'error', 'message' => 'Lecture media file exceeds 250MB limit']);
+                    echo json_encode(['status' => 'error', 'message' => 'Lecture media file exceeds 3GB limit']);
                     break;
                 }
                 $newMediaOrig = preg_replace('/[\x00-\x1F\x7F\/\\\\]/', '', basename($mFile['name']));

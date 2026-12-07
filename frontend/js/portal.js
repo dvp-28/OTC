@@ -3765,8 +3765,8 @@ function handlePptFileSelect(input) {
         const file = input.files[0];
         const ext = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : 'file';
 
-        if (file.size > 50 * 1024 * 1024) {
-            showToast('File exceeds 50MB limit', 'error');
+        if (file.size > 100 * 1024 * 1024) {
+            showToast('File exceeds 100MB limit', 'error');
             input.value = '';
             if (selInfo) selInfo.style.display = 'none';
             return;
@@ -3811,17 +3811,19 @@ function handleMediaFileSelect(input) {
             return;
         }
 
-        if (file.size > 256 * 1024 * 1024) {
-            showToast('Media file exceeds 250MB limit', 'error');
+        if (file.size > 3 * 1024 * 1024 * 1024) {
+            showToast('Media file exceeds 3GB limit', 'error');
             input.value = '';
             if (selInfo) selInfo.style.display = 'none';
             return;
         }
 
         const isVideo = ['mp4', 'webm', 'mov', 'mkv'].includes(ext);
-        const sizeFormatted = file.size > 1048576
-            ? (file.size / 1048576).toFixed(1) + ' MB'
-            : Math.round(file.size / 1024) + ' KB';
+        const sizeFormatted = file.size >= 1073741824
+            ? (file.size / 1073741824).toFixed(2) + ' GB'
+            : (file.size > 1048576
+                ? (file.size / 1048576).toFixed(1) + ' MB'
+                : Math.round(file.size / 1024) + ' KB');
 
         if (nameEl) nameEl.textContent = file.name;
         if (sizeEl) sizeEl.textContent = `Size: ${sizeFormatted} • Type: ${isVideo ? 'VIDEO' : 'AUDIO'} (.${ext.toUpperCase()})`;
