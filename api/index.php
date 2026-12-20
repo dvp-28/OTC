@@ -407,16 +407,41 @@ function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
 }
 
 function generate_default_officer_password(string $name, ?string $dobNormalized): string {
-    $letters = preg_replace('/[^a-zA-Z]/', '', trim($name));
-    if ($letters === '') {
-        $letters = 'User';
+    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $lower = 'abcdefghijkmnopqrstuvwxyz';
+    $digits = '23456789';
+    $special = '@#$%!';
+    $all = $upper . $lower . $digits . $special;
+    $chars = [
+        $upper[random_int(0, strlen($upper) - 1)],
+        $lower[random_int(0, strlen($lower) - 1)],
+        $digits[random_int(0, strlen($digits) - 1)],
+        $special[random_int(0, strlen($special) - 1)],
+    ];
+    for ($i = 0; $i < 8; $i++) {
+        $chars[] = $all[random_int(0, strlen($all) - 1)];
     }
-    $prefix = ucfirst(strtolower(substr($letters, 0, 4)));
-    $ddmm = '0101';
-    if ($dobNormalized !== null && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dobNormalized, $m)) {
-        $ddmm = $m[3] . $m[2];
+    for ($i = count($chars) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        $tmp = $chars[$i];
+        $chars[$i] = $chars[$j];
+        $chars[$j] = $tmp;
     }
-    return $prefix . '@' . $ddmm;
+    return implode('', $chars);
+}
+
+function get_resource_hmac_secret(): string {
+    $secret = getenv('WIFI_WATCHDOG_SECRET') ?: (getenv('REDIS_PASSWORD') ?: (getenv('DB_PASS') ?: 'ekalavya-hmac-fallback'));
+    return hash('sha256', 'ekalavya_res_' . $secret);
+}
+
+function sign_resource_id(string $scope, int $id): string {
+    return hash_hmac('sha256', $scope . ':' . $id, get_resource_hmac_secret());
+}
+
+function verify_resource_sig(string $scope, int $id, string $sig): bool {
+    if ($id < 1 || $sig === '') return false;
+    return hash_equals(sign_resource_id($scope, $id), $sig);
 }
 
 function normalize_phone_number(?string $raw): string {
@@ -679,6 +704,13 @@ function save_chapter_attachment_file(array $file, int $courseId, string $storag
         $origFilename = 'attachment';
     }
     $ext = strtolower(pathinfo($origFilename, PATHINFO_EXTENSION));
+    $allowedAttachmentExts = [
+        'pdf', 'ppt', 'pptx', 'doc', 'docx', 'xls', 'xlsx', 'odp', 'odt', 'ods', 'rtf',
+        'txt', 'csv', 'tsv', 'md', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'zip'
+    ];
+    if ($ext === '' || !in_array($ext, $allowedAttachmentExts, true)) {
+        return ['error' => 'Unsupported or unsafe file type. Allowed: PDF, Office docs, images, text/CSV, and ZIP.', 'code' => 400];
+    }
     $safeExt = preg_replace('/[^a-z0-9]/', '', $ext);
     $suffix = $safeExt !== '' ? '.' . $safeExt : '';
     $storedFilename = sprintf('att_%d_%d_%s%s', $courseId, time(), bin2hex(random_bytes(8)), $suffix);
@@ -1982,6 +2014,7 @@ try {
         // STATUS: Public system info
         // =====================================================================
         case 'status':
+            $currentUser = require_auth();
             $courseCount = (int)$mysqli->query("SELECT COUNT(*) FROM mdl_course WHERE id > 1")->fetch_row()[0];
             $categoryCount = (int)$mysqli->query("SELECT COUNT(*) FROM mdl_course_categories WHERE idnumber != ''")->fetch_row()[0];
             $cohortCount = (int)$mysqli->query("SELECT COUNT(*) FROM mdl_cohort")->fetch_row()[0];
@@ -2412,7 +2445,27 @@ try {
         // CATEGORIES: List
         // =====================================================================
         case 'categories':
-            require_auth();
+            $currentUser = require_auth();
+            $allowedCatIds = null;
+            if (($currentUser['role'] ?? 'student') !== 'instituteadmin') {
+                $uid = (int)$currentUser['id'];
+                $allowedCatIds = [];
+                $catCourseRes = $mysqli->query("
+                    SELECT DISTINCT c.category
+                    FROM mdl_course c
+                    LEFT JOIN mdl_context ctx ON ctx.instanceid = c.id AND ctx.contextlevel = 50
+                    LEFT JOIN mdl_role_assignments ra ON ra.contextid = ctx.id AND ra.userid = {$uid}
+                    LEFT JOIN mdl_enrol e ON e.courseid = c.id
+                    LEFT JOIN mdl_user_enrolments ue ON ue.enrolid = e.id AND ue.userid = {$uid} AND ue.status = 0
+                    WHERE c.id > 1 AND (ra.id IS NOT NULL OR (ue.id IS NOT NULL AND c.visible = 1))
+                ");
+                if ($catCourseRes) {
+                    while ($ccRow = $catCourseRes->fetch_assoc()) {
+                        $allowedCatIds[] = (int)$ccRow['category'];
+                    }
+                    $catCourseRes->free();
+                }
+            }
             $result = $mysqli->query("
                 SELECT c.id, c.name, c.idnumber, c.parent, COALESCE(cnt.cnt, 0) AS course_count
                 FROM mdl_course_categories c
@@ -2426,6 +2479,9 @@ try {
             ");
             $categories = [];
             while ($row = $result->fetch_assoc()) {
+                if ($allowedCatIds !== null && !in_array((int)$row['id'], $allowedCatIds, true)) {
+                    continue;
+                }
                 $row['course_count'] = (int)$row['course_count'];
                 $categories[] = $row;
             }
@@ -2899,27 +2955,9 @@ try {
                         'name' => $userRoleLabel
                     ]
                 ];
-                $plainPass = '';
-                if (!empty($row['password_enc'])) {
-                    $plainPass = decrypt_credential($row['password_enc']);
-                }
-                if ($plainPass === '' && !empty($row['pass_hash'])) {
-                    if (password_verify('Officer@2026!', $row['pass_hash'])) {
-                        $plainPass = 'Officer@2026!';
-                    } elseif (password_verify('Officer@123!', $row['pass_hash'])) {
-                        $plainPass = 'Officer@123!';
-                    }
-                    if ($plainPass !== '') {
-                        $enc = encrypt_credential($plainPass);
-                        $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), timemodified = VALUES(timemodified)");
-                        if ($sIns) {
-                            $sIns->bind_param('iss', $userId, $row['username'], $enc);
-                            $sIns->execute();
-                            $sIns->close();
-                        }
-                    }
-                }
-                $row['password'] = $plainPass;
+                $row['password'] = '';
+                $row['has_password'] = !empty($row['pass_hash']);
+                $row['delete_token'] = sign_resource_id('user_delete', (int)$userId);
                 unset($row['pass_hash'], $row['password_enc']);
 
                 $row['mobile'] = normalize_phone_number($row['mobile'] ?? $row['phone1'] ?? '');
@@ -3124,6 +3162,11 @@ try {
 
             ensure_otc_user_credentials_table($mysqli);
             if (!empty($password)) {
+                mark_user_password_changed($mysqli, $userId);
+                if ($userId === (int)$currentUser['id']) {
+                    session_regenerate_id(true);
+                    $_SESSION['CREATED_TIME'] = time();
+                }
                 $enc = encrypt_credential($password);
                 $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
                 if ($sIns) {
@@ -3183,7 +3226,7 @@ try {
         // USERS: Download Validated Spreadsheet Template (CSV / Excel)
         // =====================================================================
         case 'users-template':
-            $currentUser = require_auth();
+            $currentUser = require_role(['instituteadmin']);
             $format = strtolower(trim($_GET['format'] ?? 'xlsx'));
             if ($format === 'csv') {
                 header('Content-Type: text/csv; charset=utf-8');
@@ -3260,6 +3303,8 @@ try {
         // USERS: Bulk Upload Preview (for CSV, Excel XLSX, TSV)
         // =====================================================================
         case 'users-bulk-preview':
+            @set_time_limit(0);
+            @ini_set('memory_limit', '1024M');
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 http_response_code(405);
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
@@ -3676,6 +3721,8 @@ try {
         // =====================================================================
         case 'users-bulk-upload':
         case 'users-bulk-create':
+            @set_time_limit(0);
+            @ini_set('memory_limit', '1024M');
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
                 http_response_code(405);
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
@@ -3886,6 +3933,7 @@ try {
                 }
             }
 
+            $mysqli->begin_transaction();
             for ($i = $startIdx; $i < count($rows); $i++) {
                 $row = $rows[$i];
                 if (empty($row)) continue;
@@ -4177,7 +4225,7 @@ try {
                             $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password validation failed: ' . $pwdErr];
                             continue;
                         }
-                        $pwdHash = password_hash($password, PASSWORD_BCRYPT);
+                        $pwdHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 8]);
                         $upStmt = $mysqli->prepare("UPDATE mdl_user SET firstname = ?, lastname = ?, email = ?, phone1 = ?, password = ?, suspended = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ?");
                         $upStmt->bind_param('sssssii', $firstname, $lastname, $email, $mobile, $pwdHash, $suspended, $existingId);
                     } else {
@@ -4197,6 +4245,7 @@ try {
 
                     ensure_otc_user_credentials_table($mysqli);
                     if (!empty($password)) {
+                        mark_user_password_changed($mysqli, $existingId);
                         $enc = encrypt_credential($password);
                         $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
                         if ($sIns) {
@@ -4255,7 +4304,7 @@ try {
                     continue;
                 }
 
-                $pwdHash = password_hash($password, PASSWORD_BCRYPT);
+                $pwdHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 8]);
                 $stmt = $mysqli->prepare("
                     INSERT INTO mdl_user 
                     (username, password, firstname, lastname, email, phone1, suspended, auth, confirmed, timecreated, timemodified) 
@@ -4317,6 +4366,7 @@ try {
                     'message' => "User {$username} created ({$statusLabel})"
                 ];
             }
+            $mysqli->commit();
 
             log_audit_event($mysqli, 'USER_BULK_UPLOAD', 'user', 'bulk', [
                 'total_rows' => $totalDataRows,
@@ -4568,6 +4618,11 @@ try {
 
             ensure_otc_user_credentials_table($mysqli);
             if (!empty($password)) {
+                mark_user_password_changed($mysqli, $userId);
+                if ($userId === (int)$currentUser['id']) {
+                    session_regenerate_id(true);
+                    $_SESSION['CREATED_TIME'] = time();
+                }
                 $enc = encrypt_credential($password);
                 $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
                 if ($sIns) {
@@ -4621,6 +4676,12 @@ try {
             $currentUser = require_role(['instituteadmin']);
 
             $userId = (int)($urlUserId ?: ($body['user_id'] ?? ($_GET['user_id'] ?? 0)));
+            $deleteToken = (string)($body['delete_token'] ?? ($_GET['delete_token'] ?? ''));
+            if (!verify_resource_sig('user_delete', $userId, $deleteToken)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Valid delete verification token is required']);
+                break;
+            }
             if ($userId <= 2) {
                 http_response_code(403);
                 echo json_encode(['status' => 'error', 'message' => 'Protected administrative accounts cannot be deleted']);
@@ -4718,6 +4779,7 @@ try {
             }
             $currentUser = require_role(['instituteadmin']);
             $rawIds = $body['user_ids'] ?? [];
+            $deleteTokens = is_array($body['delete_tokens'] ?? null) ? $body['delete_tokens'] : [];
             if (!is_array($rawIds) || empty($rawIds)) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Select at least one user to delete']);
@@ -4729,6 +4791,15 @@ try {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'No eligible users selected for deletion']);
                 break;
+            }
+
+            foreach ($userIds as $chkUid) {
+                $tok = (string)($deleteTokens[(string)$chkUid] ?? ($deleteTokens[$chkUid] ?? ''));
+                if (!verify_resource_sig('user_delete', $chkUid, $tok)) {
+                    http_response_code(403);
+                    echo json_encode(['status' => 'error', 'message' => 'Invalid or missing delete verification token']);
+                    break 2;
+                }
             }
 
             $now = time();
@@ -5106,14 +5177,14 @@ try {
         // COURSE ENROLLED: List students assigned to a course + available students
         // =====================================================================
         case 'course-enrolled':
-            $currentUser = require_auth();
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
             $courseId = (int)($_GET['course_id'] ?? 0);
             if ($courseId < 2) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Valid course_id is required']);
                 break;
             }
-            require_course_access($mysqli, $currentUser, $courseId, false);
+            require_course_access($mysqli, $currentUser, $courseId, 'edit');
 
             $enrolledList = fetch_course_enrolled_students($mysqli, $courseId);
             $enrolledIds = array_map(fn($u) => (int)$u['id'], $enrolledList);
@@ -6938,7 +7009,7 @@ try {
                         'id' => $customId,
                         'db_id' => (int)$row['id'],
                         'type' => 'custom',
-                        'image_url' => '/api/commanders/image?id=' . (int)$row['id'],
+                        'image_url' => '/api/commanders/image?id=' . (int)$row['id'] . '&sig=' . sign_resource_id('cmd_img', (int)$row['id']),
                         'title' => !empty($row['title']) ? $row['title'] : 'Previous Commander of Officers Training College',
                         'sub_title' => !empty($row['sub_title']) ? $row['sub_title'] : 'Officers Training College, AMC Centre and College, Lucknow',
                         'timecreated' => (int)$row['timecreated']
@@ -7081,7 +7152,7 @@ try {
                     'id' => 31 + $newDbId,
                     'db_id' => $newDbId,
                     'type' => 'custom',
-                    'image_url' => '/api/commanders/image?id=' . $newDbId,
+                    'image_url' => '/api/commanders/image?id=' . $newDbId . '&sig=' . sign_resource_id('cmd_img', (int)$newDbId),
                     'title' => $cmdTitle,
                     'sub_title' => $cmdSub,
                     'timecreated' => time()
@@ -7092,10 +7163,11 @@ try {
         case 'commanders-image':
             $currentUser = require_auth();
             $dbId = (int)($_GET['id'] ?? 0);
+            $sig = (string)($_GET['sig'] ?? '');
 
-            if ($dbId < 1) {
-                http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Valid commander ID parameter required']);
+            if ($dbId < 1 || !verify_resource_sig('cmd_img', $dbId, $sig)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Valid signed commander image request required']);
                 break;
             }
 
@@ -7311,7 +7383,7 @@ try {
                         'id' => $customId,
                         'db_id' => (int)$row['id'],
                         'type' => 'custom',
-                        'image_url' => '/api/current-commanders/image?id=' . (int)$row['id'],
+                        'image_url' => '/api/current-commanders/image?id=' . (int)$row['id'] . '&sig=' . sign_resource_id('curr_cmd_img', (int)$row['id']),
                         'title' => $cTitle,
                         'sub_title' => $cSub,
                         'banner_title' => $bTitle,
@@ -7532,7 +7604,7 @@ try {
                     'id' => 100 + $newDbId,
                     'db_id' => $newDbId,
                     'type' => 'custom',
-                    'image_url' => '/api/current-commanders/image?id=' . $newDbId,
+                    'image_url' => '/api/current-commanders/image?id=' . $newDbId . '&sig=' . sign_resource_id('curr_cmd_img', (int)$newDbId),
                     'title' => $cmdTitle,
                     'sub_title' => $cmdSub,
                     'banner_title' => $cmdBanner,
@@ -7545,10 +7617,11 @@ try {
         case 'current-commanders-image':
             $currentUser = require_auth();
             $dbId = (int)($_GET['id'] ?? 0);
+            $sig = (string)($_GET['sig'] ?? '');
 
-            if ($dbId < 1) {
-                http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Valid commander ID parameter required']);
+            if ($dbId < 1 || !verify_resource_sig('curr_cmd_img', $dbId, $sig)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Valid signed commander image request required']);
                 break;
             }
 

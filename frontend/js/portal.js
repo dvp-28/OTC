@@ -3403,13 +3403,25 @@ function buildPaginationBarHtml(options) {
     const unitLabel = totalItems === 1 ? itemSingular : itemPlural;
 
     let pageButtons = '';
+    const pageList = [];
     for (let i = 1; i <= totalPages; i++) {
-        pageButtons += `
-            <button type="button" class="btn-card btn-pagination ${i === safePage ? 'active' : ''}" onclick="${onPageChangeFn}(${i})">
-                ${i}
-            </button>
-        `;
+        if (i === 1 || i === totalPages || (i >= safePage - 2 && i <= safePage + 2)) {
+            pageList.push(i);
+        } else if (pageList[pageList.length - 1] !== '...') {
+            pageList.push('...');
+        }
     }
+    pageList.forEach(p => {
+        if (p === '...') {
+            pageButtons += `<span class="pagination-ellipsis" style="padding: 0 0.35rem; color: var(--text-muted); user-select: none;">&hellip;</span>`;
+        } else {
+            pageButtons += `
+                <button type="button" class="btn-card btn-pagination ${p === safePage ? 'active' : ''}" onclick="${onPageChangeFn}(${p})">
+                    ${p}
+                </button>
+            `;
+        }
+    });
 
     const paginationControls = `
         <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
@@ -5607,17 +5619,28 @@ async function submitDeleteUser() {
 
     try {
         let res;
+        const tokenMap = {};
+        idsToDelete.forEach(id => {
+            const uObj = (allUsers || []).find(u => parseInt(u.id, 10) === id);
+            if (uObj && uObj.delete_token) tokenMap[String(id)] = uObj.delete_token;
+        });
         if (idsToDelete.length === 1) {
             res = await fetch('/api/users/delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user_id: idsToDelete[0] })
+                body: JSON.stringify({
+                    user_id: idsToDelete[0],
+                    delete_token: tokenMap[String(idsToDelete[0])] || ''
+                })
             });
         } else {
             res = await fetch('/api/users/bulk-delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ user_ids: idsToDelete })
+                body: JSON.stringify({
+                    user_ids: idsToDelete,
+                    delete_tokens: tokenMap
+                })
             });
         }
         const data = await res.json();

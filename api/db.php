@@ -110,6 +110,13 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
         return null;
     }
 
+    // Invalidate sessions created before the user's last password change
+    $sessionCreated = (int)($_SESSION['CREATED_TIME'] ?? 0);
+    $pwdChangedAt = get_user_password_changed_at($mysqli, $userId);
+    if ($pwdChangedAt > 0 && ($sessionCreated === 0 || $sessionCreated < $pwdChangedAt)) {
+        return null;
+    }
+
     // Determine current role dynamically
     $role = 'student';
     $roleLabel = 'Student Officer';
@@ -264,19 +271,62 @@ function require_course_access(mysqli $mysqli, array $currentUser, int $courseId
     }
 }
 
-// Client IP resolver respecting trusted reverse proxy
+// Client IP resolver respecting trusted reverse proxy (prevents X-Forwarded-For spoofing)
 function get_client_ip(): string {
-    if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-        $ips = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR']);
-        $ip = trim($ips[0]);
-        if (filter_var($ip, FILTER_VALIDATE_IP)) {
-            return $ip;
+    $remoteAddr = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    $trustedSubnets = getenv('TRUSTED_PROXY_SUBNET') ?: '172.28.10.0/24,172.16.0.0/12,127.0.0.1/32';
+    $isTrustedProxy = ip_in_cidrs($remoteAddr, $trustedSubnets);
+
+    if ($isTrustedProxy) {
+        if (!empty($_SERVER['HTTP_X_REAL_IP']) && filter_var($_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+            return $_SERVER['HTTP_X_REAL_IP'];
+        }
+        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $ips = array_reverse(array_map('trim', explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])));
+            foreach ($ips as $ip) {
+                if (filter_var($ip, FILTER_VALIDATE_IP) && !ip_in_cidrs($ip, $trustedSubnets)) {
+                    return $ip;
+                }
+            }
         }
     }
-    if (!empty($_SERVER['HTTP_X_REAL_IP']) && filter_var($_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
-        return $_SERVER['HTTP_X_REAL_IP'];
+    return filter_var($remoteAddr, FILTER_VALIDATE_IP) ? $remoteAddr : '127.0.0.1';
+}
+
+function mark_user_password_changed(mysqli $mysqli, int $userId): void {
+    $now = (string)time();
+    $chk = $mysqli->prepare("SELECT id FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_pwd_changed_at' LIMIT 1");
+    if (!$chk) return;
+    $chk->bind_param('i', $userId);
+    $chk->execute();
+    $row = $chk->get_result()->fetch_assoc();
+    $chk->close();
+    if ($row) {
+        $upd = $mysqli->prepare("UPDATE mdl_user_preferences SET value = ? WHERE id = ?");
+        if ($upd) {
+            $pid = (int)$row['id'];
+            $upd->bind_param('si', $now, $pid);
+            $upd->execute();
+            $upd->close();
+        }
+    } else {
+        $ins = $mysqli->prepare("INSERT INTO mdl_user_preferences (userid, name, value) VALUES (?, 'ek_pwd_changed_at', ?)");
+        if ($ins) {
+            $ins->bind_param('is', $userId, $now);
+            $ins->execute();
+            $ins->close();
+        }
     }
-    return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+}
+
+function get_user_password_changed_at(mysqli $mysqli, int $userId): int {
+    $stmt = $mysqli->prepare("SELECT value FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_pwd_changed_at' LIMIT 1");
+    if (!$stmt) return 0;
+    $stmt->bind_param('i', $userId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row ? (int)$row['value'] : 0;
 }
 
 // Redis client connector with credentials from environment
@@ -616,9 +666,12 @@ function is_ip_in_subnet(string $ip, string $cidrList): bool {
 
 // Retrieve current Wi-Fi Guard Configuration from database / environment
 function get_wifi_guard_config(mysqli $mysqli): array {
+    $envGuardEnabled = getenv('WIFI_GUARD_ENABLED');
+    $guardDisabledByEnv = ($envGuardEnabled !== false && in_array(strtolower(trim((string)$envGuardEnabled)), ['0', 'false', 'off', 'no'], true));
+
     $default = [
         'id' => 1,
-        'is_enabled' => 1,
+        'is_enabled' => $guardDisabledByEnv ? 0 : 1,
         'is_locked' => 0,
         'authorized_ssid' => getenv('ALLOWED_WIFI_SSID') ?: '',
         'authorized_bssid' => '',
@@ -649,6 +702,10 @@ function get_wifi_guard_config(mysqli $mysqli): array {
         }
         if (!empty(getenv('ALLOWED_WIFI_GATEWAY'))) {
             $row['authorized_gateway'] = getenv('ALLOWED_WIFI_GATEWAY');
+        }
+        if ($guardDisabledByEnv) {
+            $row['is_enabled'] = 0;
+            $row['is_locked'] = 0;
         }
         return $row;
     }
