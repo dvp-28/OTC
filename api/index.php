@@ -152,25 +152,6 @@ function assign_user_course_enrolment(mysqli $mysqli, int $userId, int $courseId
     }
 }
 
-function encrypt_credential(string $plain): string {
-    if ($plain === '') return '';
-    $key = hash('sha256', 'OTC_DEFENCE_PORTAL_AMC_SECURE_KEY_2026', true);
-    $iv = openssl_random_pseudo_bytes(16);
-    $enc = openssl_encrypt($plain, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
-    return base64_encode($iv . $enc);
-}
-
-function decrypt_credential(string $cipher): string {
-    if ($cipher === '') return '';
-    $key = hash('sha256', 'OTC_DEFENCE_PORTAL_AMC_SECURE_KEY_2026', true);
-    $raw = base64_decode($cipher);
-    if (strlen($raw) < 17) return '';
-    $iv = substr($raw, 0, 16);
-    $ciphertext = substr($raw, 16);
-    $plain = openssl_decrypt($ciphertext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
-    return ($plain !== false) ? $plain : '';
-}
-
 /**
  * Sync a user's global role without wiping their course-level assignments.
  */
@@ -244,23 +225,6 @@ function sync_user_global_role(mysqli $mysqli, int $userId, string $role): void 
     foreach ($existingCourseIds as $cid) {
         assign_user_course_enrolment($mysqli, $userId, $cid, $courseRole);
     }
-}
-
-function ensure_otc_user_credentials_table(mysqli $mysqli): void {
-    static $ensured = false;
-    if ($ensured) return;
-    $mysqli->query("
-        CREATE TABLE IF NOT EXISTS mdl_otc_user_credentials (
-            id BIGINT AUTO_INCREMENT PRIMARY KEY,
-            userid BIGINT NOT NULL UNIQUE,
-            username VARCHAR(100) NOT NULL,
-            password_enc TEXT NOT NULL,
-            timemodified BIGINT NOT NULL,
-            KEY idx_userid (userid),
-            KEY idx_username (username)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    ");
-    $ensured = true;
 }
 
 function ensure_otc_user_profiles_table(mysqli $mysqli): void {
@@ -402,32 +366,20 @@ function save_user_profile(mysqli $mysqli, int $userId, array $fields): void {
     }
 }
 
-function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
-    save_user_profile($mysqli, $userId, ['dob' => $dob]);
+function get_user_dob(mysqli $mysqli, int $userId): ?string {
+    ensure_otc_user_profiles_table($mysqli);
+    $stmt = $mysqli->prepare("SELECT dob FROM mdl_otc_user_profiles WHERE userid = ? LIMIT 1");
+    if (!$stmt) return null;
+    $stmt->bind_param('i', $userId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    $dob = $row['dob'] ?? null;
+    return ($dob !== null && $dob !== '') ? (string)$dob : null;
 }
 
-function generate_default_officer_password(string $name, ?string $dobNormalized): string {
-    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    $lower = 'abcdefghijkmnopqrstuvwxyz';
-    $digits = '23456789';
-    $special = '@#$%!';
-    $all = $upper . $lower . $digits . $special;
-    $chars = [
-        $upper[random_int(0, strlen($upper) - 1)],
-        $lower[random_int(0, strlen($lower) - 1)],
-        $digits[random_int(0, strlen($digits) - 1)],
-        $special[random_int(0, strlen($special) - 1)],
-    ];
-    for ($i = 0; $i < 8; $i++) {
-        $chars[] = $all[random_int(0, strlen($all) - 1)];
-    }
-    for ($i = count($chars) - 1; $i > 0; $i--) {
-        $j = random_int(0, $i);
-        $tmp = $chars[$i];
-        $chars[$i] = $chars[$j];
-        $chars[$j] = $tmp;
-    }
-    return implode('', $chars);
+function save_user_dob(mysqli $mysqli, int $userId, ?string $dob): void {
+    save_user_profile($mysqli, $userId, ['dob' => $dob]);
 }
 
 function get_resource_hmac_secret(): string {
@@ -689,6 +641,128 @@ function resolve_attachment_mime(string $filePath, string $ext): string {
 }
 
 /**
+ * VAPT #2: verify that an uploaded attachment's *content* matches its extension.
+ * Rejects executables and scripts regardless of the name they were given, checks
+ * the file signature of every allowed type and inspects ZIP/Office containers.
+ * Returns null when the file is acceptable, otherwise a user-facing error.
+ */
+function validate_attachment_content(string $path, string $ext): ?string {
+    $fh = @fopen($path, 'rb');
+    if (!$fh) {
+        return 'Uploaded file could not be read';
+    }
+    $head = (string)fread($fh, 65536);
+    fclose($fh);
+    if ($head === '') {
+        return 'Uploaded file is empty';
+    }
+
+    // Executable / script signatures are never accepted, whatever the extension
+    $execMagics = ["MZ", "\x7FELF", "\xCA\xFE\xBA\xBE", "\xCF\xFA\xED\xFE", "\xCE\xFA\xED\xFE", "\xFE\xED\xFA\xCE", "\xFE\xED\xFA\xCF", "#!"];
+    foreach ($execMagics as $magic) {
+        if (strncmp($head, $magic, strlen($magic)) === 0) {
+            return 'Executable files are not allowed';
+        }
+    }
+    if (preg_match('/<\?php|<\?=|<script\b|<html\b|<iframe\b/i', $head)
+        && !in_array($ext, ['pdf', 'doc', 'xls', 'ppt', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'zip'], true)) {
+        return 'File contains script or HTML content and was rejected';
+    }
+
+    $starts = fn(string $sig) => strncmp($head, $sig, strlen($sig)) === 0;
+    $ole = "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
+    $isZip = $starts("PK\x03\x04") || $starts("PK\x05\x06");
+
+    switch ($ext) {
+        case 'pdf':
+            if (strpos(substr($head, 0, 1024), '%PDF-') === false) return 'File is not a valid PDF document';
+            return null;
+        case 'doc': case 'xls': case 'ppt':
+            if (!$starts($ole)) return 'File is not a valid legacy Office document';
+            return null;
+        case 'rtf':
+            if (!$starts('{\\rtf')) return 'File is not a valid RTF document';
+            return null;
+        case 'png': case 'jpg': case 'jpeg': case 'gif': case 'webp':
+            $info = @getimagesize($path);
+            $expected = ['png' => IMAGETYPE_PNG, 'jpg' => IMAGETYPE_JPEG, 'jpeg' => IMAGETYPE_JPEG, 'gif' => IMAGETYPE_GIF, 'webp' => IMAGETYPE_WEBP];
+            if (!$info || (int)$info[2] !== $expected[$ext]) return 'File is not a valid ' . strtoupper($ext) . ' image';
+            return null;
+        case 'txt': case 'csv': case 'tsv': case 'md':
+            if (strpos($head, "\0") !== false) return 'Text file contains binary data and was rejected';
+            return null;
+        case 'docx': case 'xlsx': case 'pptx': case 'odt': case 'ods': case 'odp': case 'zip':
+            if (!$isZip) return 'File is not a valid ' . strtoupper($ext) . ' file';
+            return validate_zip_container($path, $ext);
+    }
+    return 'Unsupported file type';
+}
+
+/** Inspects a ZIP-based upload: size limits, required Office parts, no executables or macros inside. */
+function validate_zip_container(string $path, string $ext): ?string {
+    if (!class_exists('ZipArchive')) {
+        return 'Archive inspection is unavailable on this server';
+    }
+    $zip = new ZipArchive();
+    if ($zip->open($path, ZipArchive::RDONLY) !== true) {
+        return 'Archive is corrupt or encrypted';
+    }
+    $blockedExts = ['exe', 'dll', 'com', 'scr', 'msi', 'msp', 'bat', 'cmd', 'ps1', 'psm1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh',
+        'hta', 'jar', 'apk', 'app', 'sh', 'bash', 'php', 'phtml', 'phar', 'py', 'pl', 'cgi', 'lnk', 'reg', 'cpl', 'sys', 'elf', 'iso', 'img', 'dmg', 'deb', 'rpm'];
+    $names = [];
+    $totalUncompressed = 0;
+    $count = $zip->numFiles;
+    if ($count > 2000) {
+        $zip->close();
+        return 'Archive contains too many files';
+    }
+    for ($i = 0; $i < $count; $i++) {
+        $st = $zip->statIndex($i);
+        if (!$st) continue;
+        $name = (string)$st['name'];
+        $names[strtolower($name)] = true;
+        $totalUncompressed += (int)$st['size'];
+        if (($st['encryption_method'] ?? 0) !== 0) {
+            $zip->close();
+            return 'Encrypted archives cannot be scanned and are not allowed';
+        }
+        $entryExt = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (in_array($entryExt, $blockedExts, true) || preg_match('#(^|/)\.\.(/|$)#', $name)) {
+            $zip->close();
+            return "Archive contains a disallowed file ({$entryExt})";
+        }
+        if (preg_match('/vbaProject\.bin$/i', $name)) {
+            $zip->close();
+            return 'Documents containing macros are not allowed';
+        }
+        if ((int)$st['size'] > 10 * 1024 * 1024 && (int)$st['comp_size'] > 0 && ((int)$st['size'] / (int)$st['comp_size']) > 200) {
+            $zip->close();
+            return 'Archive compression ratio is suspicious (possible zip bomb)';
+        }
+        // Peek at the start of every entry for executable signatures
+        $stream = $zip->getStream($name);
+        if ($stream) {
+            $peek = (string)fread($stream, 4);
+            fclose($stream);
+            if (strncmp($peek, 'MZ', 2) === 0 || strncmp($peek, "\x7FELF", 4) === 0 || strncmp($peek, '#!', 2) === 0) {
+                $zip->close();
+                return 'Archive contains an executable file';
+            }
+        }
+    }
+    $zip->close();
+    if ($totalUncompressed > 1024 * 1024 * 1024) {
+        return 'Archive expands to more than 1 GB';
+    }
+    $required = ['docx' => 'word/document.xml', 'xlsx' => 'xl/workbook.xml', 'pptx' => 'ppt/presentation.xml',
+        'odt' => 'content.xml', 'ods' => 'content.xml', 'odp' => 'content.xml'];
+    if (isset($required[$ext]) && !isset($names[$required[$ext]])) {
+        return 'File is not a valid ' . strtoupper($ext) . ' document';
+    }
+    return null;
+}
+
+/**
  * Validate and store a chapter attachment of any file type into persistent storage.
  */
 function save_chapter_attachment_file(array $file, int $courseId, string $storageDir, int $customSlides = 0): array {
@@ -710,6 +784,10 @@ function save_chapter_attachment_file(array $file, int $courseId, string $storag
     ];
     if ($ext === '' || !in_array($ext, $allowedAttachmentExts, true)) {
         return ['error' => 'Unsupported or unsafe file type. Allowed: PDF, Office docs, images, text/CSV, and ZIP.', 'code' => 400];
+    }
+    $contentError = validate_attachment_content((string)$file['tmp_name'], $ext);
+    if ($contentError !== null) {
+        return ['error' => $contentError, 'code' => 400];
     }
     $safeExt = preg_replace('/[^a-z0-9]/', '', $ext);
     $suffix = $safeExt !== '' ? '.' . $safeExt : '';
@@ -1751,16 +1829,30 @@ try {
                 break;
             }
 
-            // Check IP rate limit and temporary account lockout (SEC-A02)
+            // Per-IP block after repeated failures (SEC-A02 / VAPT login recommendation #2)
             $lockoutDetails = get_login_lockout_details($username, $clientIp);
             if ($lockoutDetails !== null) {
-                log_audit_event($mysqli, 'AUTH_LOGIN_BLOCKED', 'user', $username, ['reason' => $lockoutDetails['message']], 'BLOCKED');
-                http_response_code(429);
+                unset($_SESSION['ek_captcha']);
+                log_audit_event($mysqli, 'AUTH_LOGIN_BLOCKED', 'user', $username, ['ip' => $clientIp, 'reason' => $lockoutDetails['type']], 'BLOCKED');
+                http_response_code((int)($lockoutDetails['http_code'] ?? 429));
                 echo json_encode([
                     'status' => 'error',
                     'locked' => !empty($lockoutDetails['locked']),
                     'retry_after' => (int)($lockoutDetails['retry_after'] ?? 1800),
                     'message' => $lockoutDetails['message']
+                ]);
+                break;
+            }
+
+            // Offline CAPTCHA, single use (VAPT login recommendation #3)
+            if (!captcha_verify((string)($body['captcha'] ?? ''))) {
+                $failCount = record_login_failure($username, $clientIp);
+                log_audit_event($mysqli, 'AUTH_LOGIN_CAPTCHA_FAILED', 'user', $username, ['ip' => $clientIp, 'fail_count' => $failCount], 'FAILURE');
+                http_response_code(400);
+                echo json_encode([
+                    'status' => 'error',
+                    'code' => 'CAPTCHA_INVALID',
+                    'message' => 'The security code is incorrect or has expired. Please enter the new code.'
                 ]);
                 break;
             }
@@ -1784,7 +1876,35 @@ try {
                 $valid = password_verify($password, $targetHash);
             }
 
-            if ($user && (int)$user['suspended'] !== 0) {
+            // Same response for unknown users, wrong passwords and (wrong-password) suspended users,
+            // so a failed attempt never reveals whether an account exists (VAPT login recommendation #1)
+            if (!$user || !$valid) {
+                $failCount = record_login_failure($username, $clientIp);
+                $attemptsLeft = max(0, EK_LOGIN_MAX_FAILURES - $failCount);
+
+                if ($failCount >= EK_LOGIN_MAX_FAILURES) {
+                    log_audit_event($mysqli, 'AUTH_IP_BLOCKED', 'user', $username, ['ip' => $clientIp, 'fail_count' => $failCount], 'BLOCKED');
+                    http_response_code(429);
+                    echo json_encode([
+                        'status' => 'error',
+                        'locked' => true,
+                        'retry_after' => EK_LOGIN_BLOCK_SECONDS,
+                        'message' => 'Too many failed login attempts from this device. Please try again in 30 minutes.'
+                    ]);
+                    break;
+                }
+                log_audit_event($mysqli, 'AUTH_LOGIN_FAILED', 'user', $username, ['ip' => $clientIp, 'fail_count' => $failCount], 'FAILURE');
+                http_response_code(401);
+                echo json_encode([
+                    'status' => 'error',
+                    'attempts_left' => $attemptsLeft,
+                    'message' => 'Invalid username or password.'
+                ]);
+                break;
+            }
+
+            // Only someone who knows the correct password learns that the account is deactivated
+            if ((int)$user['suspended'] !== 0) {
                 log_audit_event($mysqli, 'AUTH_LOGIN_DEACTIVATED', 'user', $username, ['ip' => $clientIp], 'BLOCKED');
                 http_response_code(403);
                 echo json_encode([
@@ -1795,39 +1915,12 @@ try {
                 break;
             }
 
-            if (!$user || !$valid) {
-                $failCount = record_login_failure($username, $clientIp);
-                $maxAttempts = 5;
-                $attemptsLeft = max(0, $maxAttempts - $failCount);
-
-                if ($failCount >= $maxAttempts) {
-                    log_audit_event($mysqli, 'AUTH_ACCOUNT_LOCKED', 'user', $username, ['ip' => $clientIp, 'fail_count' => $failCount], 'BLOCKED');
-                    http_response_code(429);
-                    echo json_encode([
-                        'status' => 'error',
-                        'locked' => true,
-                        'retry_after' => 1800,
-                        'message' => 'Account is temporarily locked due to multiple failed login attempts. Please try again in 30 minutes.'
-                    ]);
-                    break;
-                }
-                log_audit_event($mysqli, 'AUTH_LOGIN_FAILED', 'user', $username, ['ip' => $clientIp, 'fail_count' => $failCount], 'FAILURE');
-                http_response_code(401);
-                $attemptWord = ($attemptsLeft === 1) ? 'attempt' : 'attempts';
-                echo json_encode([
-                    'status' => 'error',
-                    'attempts_left' => $attemptsLeft,
-                    'message' => "Invalid username or password. {$attemptsLeft} {$attemptWord} left."
-                ]);
-                break;
-            }
-
-            // Successful authentication: clear failure counters (SEC-A02)
-            clear_login_failures($username);
+            // Successful authentication: clear the IP's failure counter (SEC-A02)
+            clear_login_failures($username, $clientIp);
 
             // Prevent session fixation (SEC-A03)
             session_regenerate_id(true);
-            $_SESSION['CREATED_TIME'] = time();
+            $_SESSION['CREATED_TIME'] = microtime(true);
             $_SESSION['LAST_ACTIVITY'] = time();
 
             // Issue anti-CSRF token (SEC-C01)
@@ -1952,8 +2045,97 @@ try {
                 'status' => 'success',
                 'message' => 'Login successful',
                 'data' => $sessionUser,
+                'must_change_password' => user_must_change_password($mysqli, (int)$user['id']),
                 'csrf_token' => $_SESSION['csrf_token']
             ]);
+            break;
+
+        // =====================================================================
+        // AUTH: Login CAPTCHA (offline, image) - VAPT login recommendation #3
+        // =====================================================================
+        case 'captcha':
+            header('Cache-Control: no-store');
+            $code = captcha_issue();
+            echo json_encode(['status' => 'success', 'image' => captcha_render_png_data_url($code)]);
+            break;
+
+        // =====================================================================
+        // AUTH: Lightweight session probe used by the proxy (auth_request) to
+        // gate portal.html and commander images - VAPT #3 / #4
+        // =====================================================================
+        case 'auth-check':
+            header('Cache-Control: no-store');
+            $cached = get_current_user_session();
+            $live = $cached ? refresh_and_validate_user($mysqli, $cached) : null;
+            if (!$live || user_must_change_password($mysqli, (int)$live['id'])) {
+                http_response_code(401);
+            } else {
+                http_response_code(204);
+            }
+            exit;
+
+        // =====================================================================
+        // AUTH: Change own password (also used to replace a temporary password)
+        // =====================================================================
+        case 'password-change':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_auth();
+            $uid = (int)$currentUser['id'];
+            $currentPassword = (string)($body['current_password'] ?? '');
+            $newPassword = (string)($body['new_password'] ?? '');
+            if ($currentPassword === '' || $newPassword === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Current and new password are required']);
+                break;
+            }
+            $pStmt = $mysqli->prepare("SELECT username, password, firstname FROM mdl_user WHERE id = ? AND deleted = 0 LIMIT 1");
+            $pStmt->bind_param('i', $uid);
+            $pStmt->execute();
+            $pRow = $pStmt->get_result()->fetch_assoc();
+            $pStmt->close();
+            $storedHash = (string)($pRow['password'] ?? '');
+            $currentOk = $storedHash !== '' && (substr($storedHash, 0, 3) === '$6$'
+                ? hash_equals($storedHash, (string)crypt($currentPassword, $storedHash))
+                : password_verify($currentPassword, $storedHash));
+            if (!$currentOk) {
+                log_audit_event($mysqli, 'USER_PASSWORD_CHANGE_FAILED', 'user', (string)$uid, ['reason' => 'wrong_current'], 'FAILURE', $currentUser);
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Current password is incorrect']);
+                break;
+            }
+            $pwdErr = null;
+            if (!validate_password_policy($newPassword, $pwdErr)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => $pwdErr]);
+                break;
+            }
+            $profileDob = get_user_dob($mysqli, $uid);
+            if (password_is_predictable($newPassword, (string)$pRow['username'], (string)$pRow['firstname'], $profileDob)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Password must not contain your username, name or date of birth']);
+                break;
+            }
+            if ($newPassword === $currentPassword) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'New password must be different from the current password']);
+                break;
+            }
+            $newHash = password_hash($newPassword, PASSWORD_BCRYPT);
+            $uStmt = $mysqli->prepare("UPDATE mdl_user SET password = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ?");
+            $uStmt->bind_param('si', $newHash, $uid);
+            $uStmt->execute();
+            $uStmt->close();
+            mark_user_password_changed($mysqli, $uid);
+            set_force_password_change($mysqli, $uid, false);
+            session_regenerate_id(true);
+            $_SESSION['CREATED_TIME'] = microtime(true);
+            $_SESSION['LAST_ACTIVITY'] = time();
+            log_audit_event($mysqli, 'USER_PASSWORD_CHANGED', 'user', (string)$uid, [], 'SUCCESS', $currentUser);
+            echo json_encode(['status' => 'success', 'message' => 'Password changed successfully', 'csrf_token' => $_SESSION['csrf_token'] ?? '']);
             break;
 
         // =====================================================================
@@ -2003,6 +2185,7 @@ try {
                 echo json_encode([
                     'status' => 'success',
                     'data' => $liveUser,
+                    'must_change_password' => user_must_change_password($mysqli, (int)$liveUser['id']),
                     'csrf_token' => $_SESSION['csrf_token']
                 ]);
             } else {
@@ -2483,6 +2666,11 @@ try {
                     continue;
                 }
                 $row['course_count'] = (int)$row['course_count'];
+                // VAPT #8: students only receive the names of their own categories,
+                // not internal identifiers, hierarchy or course counts
+                if (($currentUser['role'] ?? 'student') === 'student') {
+                    $row = ['id' => $row['id'], 'name' => $row['name']];
+                }
                 $categories[] = $row;
             }
             echo json_encode(['status' => 'success', 'data' => $categories]);
@@ -2858,14 +3046,12 @@ try {
                 $total = (int)($cRes['total'] ?? 0);
             }
 
-            ensure_otc_user_credentials_table($mysqli);
             ensure_otc_user_profiles_table($mysqli);
 
             // Fetch paginated records with credentials & profile DOB/DOJ/Academic Year
             $dataSql = "
-                SELECT u.id, u.username, u.firstname, u.lastname, u.email, up.dob, up.doj, up.academic_year, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess, u.password AS pass_hash, uc.password_enc
+                SELECT u.id, u.username, u.firstname, u.lastname, u.email, up.dob, up.doj, up.academic_year, u.phone1 AS mobile, u.phone1, u.phone2, u.suspended, u.lastaccess, u.password AS pass_hash
                 FROM mdl_user u
-                LEFT JOIN mdl_otc_user_credentials uc ON uc.userid = u.id
                 LEFT JOIN mdl_otc_user_profiles up ON up.userid = u.id
                 {$whereSql}
                 ORDER BY u.id ASC
@@ -2958,7 +3144,7 @@ try {
                 $row['password'] = '';
                 $row['has_password'] = !empty($row['pass_hash']);
                 $row['delete_token'] = sign_resource_id('user_delete', (int)$userId);
-                unset($row['pass_hash'], $row['password_enc']);
+                unset($row['pass_hash']);
 
                 $row['mobile'] = normalize_phone_number($row['mobile'] ?? $row['phone1'] ?? '');
                 $row['phone1'] = $row['mobile'];
@@ -3031,9 +3217,13 @@ try {
             $academicYear = trim((string)($body['academic_year'] ?? ''));
             $academicYearVal = ($academicYear !== '') ? $academicYear : null;
             $mobile = trim($body['mobile'] ?? $body['phone'] ?? '');
-            $password = $body['password'] ?? '';
-            if ($password === '' && $firstname !== '' && $dobNormalized !== null) {
-                $password = generate_default_officer_password($firstname, $dobNormalized);
+            $password = (string)($body['password'] ?? '');
+            // VAPT #1: when the admin leaves the password blank, the server issues a random
+            // temporary password (shown once to the creating admin, must be changed at first login).
+            $passwordGenerated = false;
+            if ($password === '') {
+                $password = generate_temporary_password();
+                $passwordGenerated = true;
             }
             $suspended = isset($body['suspended']) ? (int)$body['suspended'] : 0;
             $role = normalize_user_role($body['role'] ?? 'student');
@@ -3120,6 +3310,11 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Password requirement failed: ' . $pwdErr]);
                 break;
             }
+            if (!$passwordGenerated && password_is_predictable($password, $username, $firstname, $dobNormalized)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Password must not contain the username, name or date of birth. Leave it blank to generate a secure temporary password.']);
+                break;
+            }
 
             if (!in_array($role, ['instituteadmin', 'courseadmin', 'student'])) {
                 http_response_code(400);
@@ -3160,21 +3355,10 @@ try {
                 save_user_profile($mysqli, $newUserId, $profileFields);
             }
 
-            ensure_otc_user_credentials_table($mysqli);
-            if (!empty($password)) {
-                mark_user_password_changed($mysqli, $userId);
-                if ($userId === (int)$currentUser['id']) {
-                    session_regenerate_id(true);
-                    $_SESSION['CREATED_TIME'] = time();
-                }
-                $enc = encrypt_credential($password);
-                $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
-                if ($sIns) {
-                    $sIns->bind_param('iss', $newUserId, $username, $enc);
-                    $sIns->execute();
-                    $sIns->close();
-                }
-            }
+            // VAPT #1 / #11: passwords are stored only as a bcrypt hash; every new
+            // account must replace its initial password at first login.
+            mark_user_password_changed($mysqli, $newUserId);
+            set_force_password_change($mysqli, $newUserId, true);
 
             // Assign role
             if ($role === 'instituteadmin') {
@@ -3215,10 +3399,16 @@ try {
                 'courses_assigned' => $courseIds
             ], 'SUCCESS', $currentUser);
 
+            $createdData = ['id' => $newUserId, 'username' => $username, 'must_change_password' => true];
+            if ($passwordGenerated) {
+                // Returned once, to the creating admin only; it is never stored or shown again.
+                header('Cache-Control: no-store');
+                $createdData['temporary_password'] = $password;
+            }
             echo json_encode([
                 'status' => 'success',
                 'message' => "User '{$username}' created successfully",
-                'data' => ['id' => $newUserId, 'username' => $username]
+                'data' => $createdData
             ]);
             break;
 
@@ -3232,10 +3422,9 @@ try {
                 header('Content-Type: text/csv; charset=utf-8');
                 header('Content-Disposition: attachment; filename="ekalavya_officers_template.csv"');
                 echo "username,password,firstname,lastname,dob,joining_date,academic_year,email,mobile,status,role\n";
-                echo "AMC010,Vikr@1503,Vikram,Singh,15-03-1990,15-01-2026,2025-2026,vikram.singh@amc.gov.in,9415099001,Yes,student\n";
-                echo "AMC011,Pooj@2207,Pooja,Nair,22-07-1992,15-01-2026,2025-2026,pooja.nair@amc.gov.in,9415099002,Yes,student\n";
-                echo "AMC012,Raje@0811,Rajesh,Sharma,08-11-1988,01-07-2025,2025-2026,rajesh.sharma@amc.gov.in,9415099003,Yes,courseadmin\n";
-                echo "AMC013,Suni@1201,Sunita,Verma,12-01-1991,10-06-2024,2025-2026,sunita.verma@amc.gov.in,9415099004,No,instituteadmin\n";
+                // Password column left blank: the server issues random temporary passwords (VAPT #1)
+                echo "AMC010,,Firstname,Lastname,15-03-1990,15-01-2026,2025-2026,officer1@example.invalid,9000000001,Yes,student\n";
+                echo "AMC011,,Firstname,Lastname,22-07-1992,15-01-2026,2025-2026,officer2@example.invalid,9000000002,Yes,courseadmin\n";
                 exit;
             } else {
                 $templatePath = __DIR__ . '/ekalavya_users_template.xlsx';
@@ -3647,13 +3836,8 @@ try {
                     }
                 }
 
-                // Auto-fill password in preview if blank and First Name + DOB provided
-                $pIdx = $colMap['password'] ?? -1;
-                if ($pIdx >= 0 && trim((string)($sampleRow[$pIdx] ?? '')) === '' && $fVal !== '' && $dobNormPreview !== null && $dobNormPreview !== '') {
-                    $genPwd = generate_default_officer_password($fVal, $dobNormPreview);
-                    $sampleRow[$pIdx] = $genPwd;
-                    $sampleRows[count($sampleRows) - 1][$pIdx] = $genPwd;
-                }
+                // VAPT #1: blank passwords stay blank in the preview; a random temporary
+                // password is generated only when the upload is committed.
 
                 // Optional courses validation (if legacy courses column exists with non-empty values)
                 $cIdx = $colMap['courses'] ?? -1;
@@ -3830,6 +4014,7 @@ try {
             }
 
             $created = [];
+            $generatedCredentials = [];
             $skipped = [];
             $errors = [];
             $totalDataRows = 0;
@@ -4225,6 +4410,10 @@ try {
                             $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password validation failed: ' . $pwdErr];
                             continue;
                         }
+                        if (password_is_predictable($password, $username, $firstname, $dobBulk)) {
+                            $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password must not contain the username, name or date of birth (leave blank to auto-generate)'];
+                            continue;
+                        }
                         $pwdHash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 8]);
                         $upStmt = $mysqli->prepare("UPDATE mdl_user SET firstname = ?, lastname = ?, email = ?, phone1 = ?, password = ?, suspended = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ?");
                         $upStmt->bind_param('sssssii', $firstname, $lastname, $email, $mobile, $pwdHash, $suspended, $existingId);
@@ -4243,15 +4432,10 @@ try {
                         save_user_profile($mysqli, $existingId, $upProfileFields);
                     }
 
-                    ensure_otc_user_credentials_table($mysqli);
                     if (!empty($password)) {
                         mark_user_password_changed($mysqli, $existingId);
-                        $enc = encrypt_credential($password);
-                        $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
-                        if ($sIns) {
-                            $sIns->bind_param('iss', $existingId, $username, $enc);
-                            $sIns->execute();
-                            $sIns->close();
+                        if ($existingId !== (int)$currentUser['id']) {
+                            set_force_password_change($mysqli, $existingId, true);
                         }
                     }
 
@@ -4290,17 +4474,19 @@ try {
                     continue;
                 }
 
-                // New User: Auto-generate password if blank and First Name + DOB exist, otherwise validate
-                if ($password === '' && $firstname !== '' && $dobBulk !== null) {
-                    $password = generate_default_officer_password($firstname, $dobBulk);
-                }
+                // New User (VAPT #1): blank password -> random temporary password, returned once
+                $bulkPwdGenerated = false;
                 if ($password === '') {
-                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password is required for new user account (or provide First Name + DOB for auto-generation)'];
-                    continue;
+                    $password = generate_temporary_password();
+                    $bulkPwdGenerated = true;
                 }
                 $pwdErr = null;
                 if (!validate_password_policy($password, $pwdErr)) {
                     $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password validation failed: ' . $pwdErr];
+                    continue;
+                }
+                if (!$bulkPwdGenerated && password_is_predictable($password, $username, $firstname, $dobBulk)) {
+                    $errors[] = ['row' => $i + 1, 'username' => $username, 'error' => 'Password must not contain the username, name or date of birth (leave blank to auto-generate)'];
                     continue;
                 }
 
@@ -4329,15 +4515,10 @@ try {
                     save_user_profile($mysqli, $newUserId, $insProfileFields);
                 }
 
-                ensure_otc_user_credentials_table($mysqli);
-                if (!empty($password)) {
-                    $enc = encrypt_credential($password);
-                    $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
-                    if ($sIns) {
-                        $sIns->bind_param('iss', $newUserId, $username, $enc);
-                        $sIns->execute();
-                        $sIns->close();
-                    }
+                mark_user_password_changed($mysqli, $newUserId);
+                set_force_password_change($mysqli, $newUserId, true);
+                if ($bulkPwdGenerated) {
+                    $generatedCredentials[] = ['username' => $username, 'temporary_password' => $password];
                 }
 
                 if ($role === 'instituteadmin' && $instAdminRoleId) {
@@ -4415,6 +4596,9 @@ try {
                 );
             }
 
+            if (!empty($generatedCredentials)) {
+                header('Cache-Control: no-store');
+            }
             echo json_encode([
                 'status' => 'success',
                 'message' => $msg,
@@ -4425,7 +4609,10 @@ try {
                     'error_count' => count($errors),
                     'created' => $created,
                     'skipped' => $skipped,
-                    'errors' => $errors
+                    'errors' => $errors,
+                    // VAPT #1: one-time list of server-generated temporary passwords for the
+                    // uploading admin to hand over; never stored, must be changed at first login.
+                    'generated_credentials' => $generatedCredentials
                 ]
             ]);
             break;
@@ -4598,6 +4785,12 @@ try {
                     echo json_encode(['status' => 'error', 'message' => $pwdErr]);
                     break;
                 }
+                $dobForCheck = $hasDobField ? $dobNormalized : get_user_dob($mysqli, $userId);
+                if (password_is_predictable($password, (string)($targetUserRow['username'] ?? ''), $firstname, $dobForCheck)) {
+                    http_response_code(400);
+                    echo json_encode(['status' => 'error', 'message' => 'Password must not contain the username, name or date of birth']);
+                    break;
+                }
                 $pwdHash = password_hash($password, PASSWORD_BCRYPT);
                 $stmt = $mysqli->prepare("UPDATE mdl_user SET firstname = ?, lastname = ?, email = ?, phone1 = ?, password = ?, suspended = ?, timemodified = UNIX_TIMESTAMP() WHERE id = ?");
                 $stmt->bind_param('sssssii', $firstname, $lastname, $email, $mobile, $pwdHash, $suspended, $userId);
@@ -4616,19 +4809,15 @@ try {
                 save_user_profile($mysqli, $userId, $upFields);
             }
 
-            ensure_otc_user_credentials_table($mysqli);
             if (!empty($password)) {
+                // VAPT #7: invalidates every existing session of the user
                 mark_user_password_changed($mysqli, $userId);
                 if ($userId === (int)$currentUser['id']) {
                     session_regenerate_id(true);
-                    $_SESSION['CREATED_TIME'] = time();
-                }
-                $enc = encrypt_credential($password);
-                $sIns = $mysqli->prepare("INSERT INTO mdl_otc_user_credentials (userid, username, password_enc, timemodified) VALUES (?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE password_enc = VALUES(password_enc), username = VALUES(username), timemodified = VALUES(timemodified)");
-                if ($sIns) {
-                    $sIns->bind_param('iss', $userId, $targetUserRow['username'], $enc);
-                    $sIns->execute();
-                    $sIns->close();
+                    $_SESSION['CREATED_TIME'] = microtime(true);
+                } else {
+                    // VAPT #1: a password set by an admin is temporary
+                    set_force_password_change($mysqli, $userId, true);
                 }
             }
 
@@ -5223,14 +5412,15 @@ try {
         // COURSE ENROLLED: Export enrolled students list as Excel (.xlsx)
         // =====================================================================
         case 'course-enrolled-export':
-            $currentUser = require_auth();
+            // VAPT #12: roster export (names, emails) is for course staff only
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
             $courseId = (int)($_GET['course_id'] ?? 0);
             if ($courseId < 2) {
                 http_response_code(400);
                 echo json_encode(['status' => 'error', 'message' => 'Valid course_id is required']);
                 break;
             }
-            require_course_access($mysqli, $currentUser, $courseId, false);
+            require_course_access($mysqli, $currentUser, $courseId, 'edit');
 
             $cStmt = $mysqli->prepare("SELECT shortname, fullname FROM mdl_course WHERE id = ? LIMIT 1");
             $cStmt->bind_param('i', $courseId);
@@ -5269,7 +5459,7 @@ try {
         // COURSE ENROLLED: Download Sample Excel (.xlsx) for Add Student Import
         // =====================================================================
         case 'course-enrolled-sample':
-            require_auth();
+            require_role(['instituteadmin', 'courseadmin']);
             $sampleRows = [
                 ['username'],
                 ['student.officer']

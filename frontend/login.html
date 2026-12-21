@@ -857,15 +857,49 @@
                             </div>
                         </div>
 
+                        <div class="form-group">
+                            <label class="form-label" for="captcha">Security Code</label>
+                            <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.5rem;">
+                                <img id="captcha-image" alt="Security code image" width="180" height="56" style="border-radius: 8px; border: 1px solid rgba(128,128,128,0.35); background: #fff;">
+                                <button type="button" id="btn-refresh-captcha" class="password-toggle-btn" style="position: static; transform: none;" aria-label="Load a new security code" title="New code">
+                                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+                                </button>
+                            </div>
+                            <input type="text" class="form-input" id="captcha" name="captcha" placeholder="Enter the characters shown (case-sensitive)" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="10" required>
+                        </div>
+
                         <button type="submit" class="btn-login" id="btn-login">
                             Authenticate &amp; Enter Portal
                         </button>
+                    </form>
+
+                    <form id="change-password-form" autocomplete="off" style="display: none;">
+                        <p style="margin: 0 0 1rem; font-size: 0.9rem; line-height: 1.45;">
+                            You are signed in with a temporary password. Set a new password to continue.
+                        </p>
+                        <div class="form-group">
+                            <label class="form-label" for="cp-current">Current (temporary) password</label>
+                            <input type="password" class="form-input" id="cp-current" autocomplete="current-password" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="cp-new">New password</label>
+                            <input type="password" class="form-input" id="cp-new" autocomplete="new-password" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="cp-confirm">Confirm new password</label>
+                            <input type="password" class="form-input" id="cp-confirm" autocomplete="new-password" required>
+                        </div>
+                        <p style="margin: 0 0 1rem; font-size: 0.78rem; opacity: 0.8;">
+                            At least 8 characters with upper-case, lower-case, a number and a symbol. Must not contain your username, name or date of birth.
+                        </p>
+                        <button type="submit" class="btn-login" id="btn-change-password">Change Password &amp; Continue</button>
+                        <button type="button" class="btn-login" id="btn-cp-logout" style="margin-top: 0.6rem; background: transparent; border: 1px solid rgba(128,128,128,0.45); color: inherit;">Log out</button>
                     </form>
                 </div>
             </div>
         </div>
 
-    <script src="js/wifi-guard.js?v=20261207_v101"></script>
-    <script src="js/login.js?v=20261207_v101"></script>
+    <script src="js/wifi-guard.js?v=20261221_v107"></script>
+    <script src="js/login.js?v=20261221_v107"></script>
 </body>
 </html>

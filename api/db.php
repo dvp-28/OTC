@@ -111,9 +111,9 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
     }
 
     // Invalidate sessions created before the user's last password change
-    $sessionCreated = (int)($_SESSION['CREATED_TIME'] ?? 0);
+    $sessionCreated = (float)($_SESSION['CREATED_TIME'] ?? 0);
     $pwdChangedAt = get_user_password_changed_at($mysqli, $userId);
-    if ($pwdChangedAt > 0 && ($sessionCreated === 0 || $sessionCreated < $pwdChangedAt)) {
+    if ($pwdChangedAt > 0 && ($sessionCreated <= 0 || $sessionCreated < $pwdChangedAt)) {
         return null;
     }
 
@@ -244,6 +244,20 @@ function require_auth(): array {
         exit;
     }
 
+    // VAPT #1: a user holding a temporary password may only change it (or log out).
+    $currentAction = (string)($GLOBALS['action'] ?? '');
+    $allowedWhilePending = ['password-change', 'logout', 'session', 'auth-check'];
+    if (user_must_change_password($mysqli, (int)$liveUser['id']) && !in_array($currentAction, $allowedWhilePending, true)) {
+        http_response_code(403);
+        echo json_encode([
+            'status' => 'error',
+            'code' => 'PASSWORD_CHANGE_REQUIRED',
+            'must_change_password' => true,
+            'message' => 'You must change your temporary password before continuing.'
+        ]);
+        exit;
+    }
+
     return $liveUser;
 }
 
@@ -294,7 +308,8 @@ function get_client_ip(): string {
 }
 
 function mark_user_password_changed(mysqli $mysqli, int $userId): void {
-    $now = (string)time();
+    // Microsecond precision so a reset in the same second as a login still ends that session (VAPT #7)
+    $now = sprintf('%.6F', microtime(true));
     $chk = $mysqli->prepare("SELECT id FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_pwd_changed_at' LIMIT 1");
     if (!$chk) return;
     $chk->bind_param('i', $userId);
@@ -319,14 +334,14 @@ function mark_user_password_changed(mysqli $mysqli, int $userId): void {
     }
 }
 
-function get_user_password_changed_at(mysqli $mysqli, int $userId): int {
+function get_user_password_changed_at(mysqli $mysqli, int $userId): float {
     $stmt = $mysqli->prepare("SELECT value FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_pwd_changed_at' LIMIT 1");
     if (!$stmt) return 0;
     $stmt->bind_param('i', $userId);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
     $stmt->close();
-    return $row ? (int)$row['value'] : 0;
+    return $row ? (float)$row['value'] : 0.0;
 }
 
 // Redis client connector with credentials from environment
@@ -364,9 +379,13 @@ function get_redis_connection(): ?Redis {
 
 // Server-side password policy validator enforcing complexity (SEC-A06)
 function validate_password_policy(string $password, ?string &$errorMsg = null): bool {
-    $isDefaultFmt = (bool)preg_match('/^[A-Z][a-z]{1,3}@[0-9]{4}$/', $password);
-    if (!$isDefaultFmt && strlen($password) < 8) {
-        $errorMsg = 'Password must be at least 8 characters long (e.g. Umes@1201)';
+    // VAPT #1: the old "Name@DDMM" default format is no longer exempt from the length rule.
+    if (strlen($password) < 8) {
+        $errorMsg = 'Password must be at least 8 characters long';
+        return false;
+    }
+    if (strlen($password) > 128) {
+        $errorMsg = 'Password must be at most 128 characters long';
         return false;
     }
     if (!preg_match('/[a-z]/', $password)) {
@@ -388,105 +407,262 @@ function validate_password_policy(string $password, ?string &$errorMsg = null): 
     return true;
 }
 
-// Check Redis-backed login lockout with detailed remaining time info (SEC-A02)
+/**
+ * VAPT #1: reject passwords that can be guessed from the officer's own details
+ * (username, first-name prefix, date of birth), including the legacy "Name@DDMM" format.
+ */
+function password_is_predictable(string $password, string $username = '', string $firstname = '', ?string $dob = null): bool {
+    $pwdLower = strtolower($password);
+    if (preg_match('/^[A-Za-z]{1,4}@[0-9]{4}$/', $password)) {
+        return true;
+    }
+    $user = strtolower(trim($username));
+    if (strlen($user) >= 3 && strpos($pwdLower, $user) !== false) {
+        return true;
+    }
+    $name = strtolower(preg_replace('/[^a-zA-Z]/', '', $firstname));
+    if (strlen($name) >= 3 && strpos($pwdLower, $name) !== false) {
+        return true;
+    }
+    if ($dob !== null && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dob, $m)) {
+        $tokens = [$m[3] . $m[2], $m[2] . $m[3], $m[3] . $m[2] . $m[1], $m[1] . $m[2] . $m[3]];
+        foreach ($tokens as $t) {
+            if (strpos($password, $t) !== false) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/** Cryptographically random temporary password (12 chars, all character classes). */
+function generate_temporary_password(): string {
+    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $lower = 'abcdefghijkmnopqrstuvwxyz';
+    $digits = '23456789';
+    $special = '@#$%!';
+    $all = $upper . $lower . $digits . $special;
+    $chars = [
+        $upper[random_int(0, strlen($upper) - 1)],
+        $lower[random_int(0, strlen($lower) - 1)],
+        $digits[random_int(0, strlen($digits) - 1)],
+        $special[random_int(0, strlen($special) - 1)],
+    ];
+    for ($i = 0; $i < 8; $i++) {
+        $chars[] = $all[random_int(0, strlen($all) - 1)];
+    }
+    for ($i = count($chars) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+    }
+    return implode('', $chars);
+}
+
+/** VAPT #1: mark/clear "must change password at next login" for a user. */
+function set_force_password_change(mysqli $mysqli, int $userId, bool $required): void {
+    if ($userId < 1) return;
+    if ($required) {
+        $del = $mysqli->prepare("DELETE FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_force_pwd_change'");
+        if ($del) { $del->bind_param('i', $userId); $del->execute(); $del->close(); }
+        $ins = $mysqli->prepare("INSERT INTO mdl_user_preferences (userid, name, value) VALUES (?, 'ek_force_pwd_change', '1')");
+        if ($ins) { $ins->bind_param('i', $userId); $ins->execute(); $ins->close(); }
+    } else {
+        $del = $mysqli->prepare("DELETE FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_force_pwd_change'");
+        if ($del) { $del->bind_param('i', $userId); $del->execute(); $del->close(); }
+    }
+}
+
+function user_must_change_password(mysqli $mysqli, int $userId): bool {
+    $stmt = $mysqli->prepare("SELECT value FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_force_pwd_change' LIMIT 1");
+    if (!$stmt) return false;
+    $stmt->bind_param('i', $userId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row !== null && (string)$row['value'] === '1';
+}
+
+// ---------------------------------------------------------------------------
+// Login throttling (SEC-A02 / VAPT report login recommendation #2)
+// Failed logins are counted per *source IP*. After 5 failures inside 30 minutes
+// that IP is blocked for 30 minutes. Accounts are never locked, so an attacker
+// cannot lock a real officer out, and other devices are not affected.
+// If Redis is unreachable the login is refused (fail closed).
+// ---------------------------------------------------------------------------
+const EK_LOGIN_MAX_FAILURES = 5;
+const EK_LOGIN_BLOCK_SECONDS = 1800;
+
+function login_ip_key(string $ip, string $kind): string {
+    return 'ek_login_' . $kind . ':' . hash('sha256', $ip);
+}
+
+/** Returns null when the IP may attempt a login, otherwise details for a 429/503 response. */
 function get_login_lockout_details(string $username, string $ip): ?array {
     $redis = get_redis_connection();
     if (!$redis) {
-        return null; // Graceful fallback
+        return [
+            'type' => 'unavailable',
+            'locked' => false,
+            'retry_after' => 60,
+            'http_code' => 503,
+            'message' => 'Login is temporarily unavailable. Please try again shortly.'
+        ];
     }
-
     try {
-        // IP rate limit: max 30 attempts per minute
-        $ipKey = "ek_ratelimit_ip:{$ip}";
-        $ipAttempts = (int)$redis->get($ipKey);
-        if ($ipAttempts >= 30) {
-            $ttl = $redis->ttl($ipKey);
-            $secs = ($ttl > 0) ? $ttl : 60;
+        $blockKey = login_ip_key($ip, 'block');
+        if ($redis->exists($blockKey)) {
+            $ttl = (int)$redis->ttl($blockKey);
+            $secs = $ttl > 0 ? $ttl : EK_LOGIN_BLOCK_SECONDS;
+            $mins = (int)ceil($secs / 60);
             return [
-                'type' => 'ip_rate_limit',
-                'locked' => false,
-                'retry_after' => $secs,
-                'message' => "Too many requests from this IP address. Please wait {$secs} seconds before retrying."
-            ];
-        }
-
-        // Account lockout check (lockoutduration = 1800s per 02-harden.sh)
-        $cleanUser = strtolower(trim($username));
-        $lockKey = "ek_lock_user:{$cleanUser}";
-        $isLocked = $redis->get($lockKey);
-        if ($isLocked) {
-            $ttl = $redis->ttl($lockKey);
-            $secs = ($ttl > 0) ? $ttl : 1800;
-            $mins = ceil($secs / 60);
-            return [
-                'type' => 'account_locked',
+                'type' => 'ip_blocked',
                 'locked' => true,
                 'retry_after' => $secs,
-                'message' => "Account is temporarily locked due to multiple failed login attempts. Please try again in {$mins} minutes."
+                'http_code' => 429,
+                'message' => "Too many failed login attempts from this device. Please try again in {$mins} minutes."
             ];
         }
     } catch (Throwable $e) {
-        error_log("Redis lockout check error: " . $e->getMessage());
+        error_log('Redis lockout check error: ' . $e->getMessage());
+        return [
+            'type' => 'unavailable',
+            'locked' => false,
+            'retry_after' => 60,
+            'http_code' => 503,
+            'message' => 'Login is temporarily unavailable. Please try again shortly.'
+        ];
     }
-
     return null;
 }
 
-// Check Redis-backed login lockout (SEC-A02)
 function check_login_lockout(string $username, string $ip): ?string {
     $details = get_login_lockout_details($username, $ip);
     return $details ? $details['message'] : null;
 }
 
-// Record login failure and trigger lockout after 5 attempts (SEC-A02)
+/** Records a failed attempt for the IP and returns the failure count in the current window. */
 function record_login_failure(string $username, string $ip): int {
     $redis = get_redis_connection();
     if (!$redis) {
-        return 0;
+        return EK_LOGIN_MAX_FAILURES;
     }
-
     try {
-        // Increment IP rate limit
-        $ipKey = "ek_ratelimit_ip:{$ip}";
-        $ipCount = $redis->incr($ipKey);
-        if ($ipCount === 1) {
-            $redis->expire($ipKey, 60);
-        }
-
-        // Increment username fail count
-        $cleanUser = strtolower(trim($username));
-        $failKey = "ek_fail_user:{$cleanUser}";
-        $fails = $redis->incr($failKey);
+        $failKey = login_ip_key($ip, 'fail');
+        $fails = (int)$redis->incr($failKey);
         if ($fails === 1) {
-            $redis->expire($failKey, 1800); // 30 min window
+            $redis->expire($failKey, EK_LOGIN_BLOCK_SECONDS);
         }
-
-        if ($fails >= 5) {
-            $lockKey = "ek_lock_user:{$cleanUser}";
-            $redis->setex($lockKey, 1800, '1'); // Lock for 30 minutes
+        if ($fails >= EK_LOGIN_MAX_FAILURES) {
+            $redis->setex(login_ip_key($ip, 'block'), EK_LOGIN_BLOCK_SECONDS, '1');
+            $redis->del($failKey);
         }
-
         return $fails;
     } catch (Throwable $e) {
-        error_log("Redis failure record error: " . $e->getMessage());
-        return 0;
+        error_log('Redis failure record error: ' . $e->getMessage());
+        return EK_LOGIN_MAX_FAILURES;
     }
 }
 
-// Clear login failures on successful authentication
-function clear_login_failures(string $username): void {
+/** Clears the failure counter for the IP after a successful login. */
+function clear_login_failures(string $username, string $ip = ''): void {
     $redis = get_redis_connection();
-    if (!$redis) {
+    if (!$redis || $ip === '') {
         return;
     }
-
     try {
-        $cleanUser = strtolower(trim($username));
-        $redis->del("ek_fail_user:{$cleanUser}");
-        $redis->del("ek_lock_user:{$cleanUser}");
+        $redis->del(login_ip_key($ip, 'fail'));
     } catch (Throwable $e) {
-        error_log("Redis clear failures error: " . $e->getMessage());
+        error_log('Redis clear failures error: ' . $e->getMessage());
     }
+}
+
+// ---------------------------------------------------------------------------
+// Offline image CAPTCHA (VAPT report login recommendation #3)
+// 6 characters mixing upper-case, lower-case and digits, rendered with GD.
+// Stored hashed in the session, valid for 5 minutes, single use, case-sensitive.
+// ---------------------------------------------------------------------------
+function captcha_generate_code(): string {
+    $upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    $lower = 'abcdefghjkmnpqrstuvwxyz';
+    $digits = '23456789';
+    $all = $upper . $lower . $digits;
+    $chars = [
+        $upper[random_int(0, strlen($upper) - 1)],
+        $lower[random_int(0, strlen($lower) - 1)],
+        $digits[random_int(0, strlen($digits) - 1)],
+    ];
+    for ($i = 0; $i < 3; $i++) {
+        $chars[] = $all[random_int(0, strlen($all) - 1)];
+    }
+    for ($i = count($chars) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$chars[$i], $chars[$j]] = [$chars[$j], $chars[$i]];
+    }
+    return implode('', $chars);
+}
+
+function captcha_issue(): string {
+    $code = captcha_generate_code();
+    $_SESSION['ek_captcha'] = [
+        'hash' => hash('sha256', $code),
+        'expires' => time() + 300,
+    ];
+    return $code;
+}
+
+/** Verifies and always consumes the current CAPTCHA. */
+function captcha_verify(string $answer): bool {
+    $stored = $_SESSION['ek_captcha'] ?? null;
+    unset($_SESSION['ek_captcha']);
+    if (!is_array($stored) || empty($stored['hash']) || (int)($stored['expires'] ?? 0) < time()) {
+        return false;
+    }
+    $answer = trim($answer);
+    if ($answer === '' || strlen($answer) > 16) {
+        return false;
+    }
+    return hash_equals((string)$stored['hash'], hash('sha256', $answer));
+}
+
+/** Renders the code as a distorted PNG and returns it as a data: URL. */
+function captcha_render_png_data_url(string $code): string {
+    $w = 180;
+    $h = 56;
+    $img = imagecreatetruecolor($w, $h);
+    $bg = imagecolorallocate($img, random_int(235, 250), random_int(235, 250), random_int(235, 250));
+    imagefilledrectangle($img, 0, 0, $w, $h, $bg);
+    for ($i = 0; $i < 6; $i++) {
+        $c = imagecolorallocate($img, random_int(120, 200), random_int(120, 200), random_int(120, 200));
+        imageline($img, random_int(0, $w), random_int(0, $h), random_int(0, $w), random_int(0, $h), $c);
+    }
+    for ($i = 0; $i < 350; $i++) {
+        $c = imagecolorallocate($img, random_int(100, 220), random_int(100, 220), random_int(100, 220));
+        imagesetpixel($img, random_int(0, $w - 1), random_int(0, $h - 1), $c);
+    }
+    $len = strlen($code);
+    $x = 14;
+    for ($i = 0; $i < $len; $i++) {
+        $glyph = imagecreatetruecolor(14, 20);
+        $gbg = imagecolorallocate($glyph, 255, 0, 255);
+        imagefilledrectangle($glyph, 0, 0, 14, 20, $gbg);
+        imagecolortransparent($glyph, $gbg);
+        $fg = imagecolorallocate($glyph, random_int(10, 90), random_int(10, 90), random_int(60, 140));
+        imagestring($glyph, 5, 2, 2, $code[$i], $fg);
+        $gw = random_int(22, 26);
+        $gh = random_int(32, 38);
+        imagecopyresized($img, $glyph, $x, random_int(4, $h - $gh - 2), 0, 0, $gw, $gh, 14, 20);
+        imagedestroy($glyph);
+        $x += $gw + random_int(0, 3);
+    }
+    for ($i = 0; $i < 2; $i++) {
+        $c = imagecolorallocate($img, random_int(40, 120), random_int(40, 120), random_int(40, 120));
+        imageline($img, 0, random_int(10, $h - 10), $w, random_int(10, $h - 10), $c);
+    }
+    ob_start();
+    imagepng($img);
+    $png = (string)ob_get_clean();
+    imagedestroy($img);
+    return 'data:image/png;base64,' . base64_encode($png);
 }
 
 // Verify Origin and Referer for state-changing requests (SEC-C02)
@@ -630,6 +806,31 @@ function log_audit_event(
     } catch (Throwable $e) {
         error_log("Audit logging error: " . $e->getMessage());
     }
+}
+
+// Strict IPv4 CIDR membership test (no loopback shortcut) used by get_client_ip()
+// to decide whether REMOTE_ADDR is a trusted reverse proxy.
+function ip_in_cidrs(string $ip, string $cidrList): bool {
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return false;
+    }
+    $ipLong = ip2long($ip);
+    foreach (array_map('trim', explode(',', $cidrList)) as $cidr) {
+        if ($cidr === '') continue;
+        if (strpos($cidr, '/') === false) {
+            $cidr .= '/32';
+        }
+        [$subnet, $mask] = explode('/', $cidr, 2);
+        $mask = (int)$mask;
+        if (!filter_var($subnet, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) || $mask < 0 || $mask > 32) {
+            continue;
+        }
+        $maskLong = $mask === 0 ? 0 : (-1 << (32 - $mask)) & 0xFFFFFFFF;
+        if (($ipLong & $maskLong) === (ip2long($subnet) & $maskLong)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Check if an IP address belongs to a CIDR or comma-separated list of CIDRs

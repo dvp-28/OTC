@@ -36,6 +36,89 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // ---- Offline CAPTCHA (VAPT login recommendation #3) ----
+    const captchaImg = document.getElementById('captcha-image');
+    const captchaInput = document.getElementById('captcha');
+    async function loadCaptcha() {
+        if (!captchaImg) return;
+        try {
+            const r = await fetch('/api/captcha', { cache: 'no-store' });
+            const d = await r.json();
+            if (d.status === 'success' && typeof d.image === 'string' && d.image.startsWith('data:image/png;base64,')) {
+                captchaImg.src = d.image;
+            }
+        } catch (e) { /* network errors surface on submit */ }
+        if (captchaInput) captchaInput.value = '';
+    }
+    const refreshCaptchaBtn = document.getElementById('btn-refresh-captcha');
+    if (refreshCaptchaBtn) {
+        refreshCaptchaBtn.addEventListener('click', (e) => { e.preventDefault(); loadCaptcha(); });
+    }
+
+    // ---- Forced change of a temporary password (VAPT #1) ----
+    const loginFormEl = document.getElementById('login-form');
+    const changeForm = document.getElementById('change-password-form');
+    function showChangePasswordForm(currentPassword) {
+        if (!changeForm) return;
+        if (loginFormEl) loginFormEl.style.display = 'none';
+        changeForm.style.display = 'block';
+        const cur = document.getElementById('cp-current');
+        if (cur) cur.value = currentPassword || '';
+        const focusEl = currentPassword ? document.getElementById('cp-new') : cur;
+        if (focusEl) focusEl.focus();
+    }
+    function csrfHeaders() {
+        const token = sessionStorage.getItem('ek_csrf_token') || '';
+        const h = { 'Content-Type': 'application/json' };
+        if (token) h['X-CSRF-Token'] = token;
+        return h;
+    }
+    if (changeForm) {
+        changeForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const errEl = document.getElementById('login-error');
+            const btn = document.getElementById('btn-change-password');
+            errEl.classList.remove('visible');
+            const currentPassword = document.getElementById('cp-current').value;
+            const newPassword = document.getElementById('cp-new').value;
+            const confirmPassword = document.getElementById('cp-confirm').value;
+            if (newPassword !== confirmPassword) {
+                errEl.textContent = 'New password and confirmation do not match.';
+                errEl.classList.add('visible');
+                return;
+            }
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/password-change', {
+                    method: 'POST',
+                    headers: csrfHeaders(),
+                    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword })
+                });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    if (data.csrf_token) sessionStorage.setItem('ek_csrf_token', data.csrf_token);
+                    btn.textContent = 'Password changed ✓';
+                    setTimeout(() => window.location.replace('/portal.html'), 600);
+                    return;
+                }
+                errEl.textContent = data.message || 'Could not change password.';
+                errEl.classList.add('visible');
+            } catch (err) {
+                errEl.textContent = 'Connection error. Ensure you are on the secure LAN.';
+                errEl.classList.add('visible');
+            }
+            btn.disabled = false;
+        });
+    }
+    const cpLogoutBtn = document.getElementById('btn-cp-logout');
+    if (cpLogoutBtn) {
+        cpLogoutBtn.addEventListener('click', async () => {
+            try { await fetch('/api/logout', { method: 'POST', headers: csrfHeaders(), body: '{}' }); } catch (e) {}
+            sessionStorage.removeItem('ek_csrf_token');
+            window.location.replace('/login.html');
+        });
+    }
+
     // Check if already logged in (on load and browser back/bfcache restore)
     function checkExistingSessionAndRedirect() {
         fetch('/api/session', { cache: 'no-store' }).then(r => r.json()).then(data => {
@@ -43,10 +126,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (data.csrf_token) {
                     sessionStorage.setItem('ek_csrf_token', data.csrf_token);
                 }
+                if (data.must_change_password) {
+                    showChangePasswordForm('');
+                    return;
+                }
                 window.location.replace('/portal.html');
             }
         }).catch(() => {});
     }
+    loadCaptcha();
     checkExistingSessionAndRedirect();
     window.addEventListener('pageshow', () => {
         checkExistingSessionAndRedirect();
@@ -99,7 +187,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (lockoutMessage) {
             errEl.textContent = lockoutMessage;
         } else if (!errEl.textContent || errEl.innerHTML.includes('<svg') || errEl.innerHTML.includes('<strong')) {
-            errEl.textContent = 'Account is temporarily locked due to multiple failed login attempts. Please try again in 30 minutes.';
+            errEl.textContent = 'Too many failed login attempts from this device. Please try again in 30 minutes.';
         }
         errEl.classList.add('visible');
 
@@ -193,7 +281,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         username: rawUsername,
-                        password: password
+                        password: password,
+                        captcha: captchaInput ? captchaInput.value.trim() : ''
                     })
                 });
 
@@ -204,13 +293,29 @@ document.addEventListener('DOMContentLoaded', () => {
                         sessionStorage.setItem('ek_csrf_token', data.csrf_token);
                     }
                     sessionStorage.removeItem('otc_lockout_' + cleanUser);
+                    if (data.must_change_password) {
+                        btn.disabled = false;
+                        btn.textContent = 'Authenticate & Enter Portal';
+                        showChangePasswordForm(password);
+                        return;
+                    }
                     btn.textContent = 'Access Granted ✓';
                     btn.style.background = 'linear-gradient(135deg, #10b981, #059669)';
                     setTimeout(() => {
                         window.location.replace('/portal.html');
                     }, 600);
                 } else {
-                    // Check if account is locked or rate-limited
+                    // Every attempt consumes the security code: always load a fresh one
+                    loadCaptcha();
+                    if (data.code === 'CAPTCHA_INVALID') {
+                        errEl.textContent = data.message || 'The security code is incorrect. Please try again.';
+                        errEl.classList.add('visible');
+                        btn.disabled = false;
+                        btn.textContent = 'Authenticate & Enter Portal';
+                        if (captchaInput) captchaInput.focus();
+                        return;
+                    }
+                    // Check if this device is blocked or rate-limited
                     const isLocked = data.locked === true || 
                         (data.retry_after !== undefined && data.retry_after > 0) ||
                         (typeof data.message === 'string' && /locked/i.test(data.message));
@@ -255,6 +360,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
             } catch (err) {
+                loadCaptcha();
                 errEl.textContent = 'Connection error. Ensure you are on the secure LAN.';
                 errEl.classList.add('visible');
                 btn.disabled = false;

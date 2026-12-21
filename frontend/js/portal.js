@@ -83,6 +83,11 @@ async function checkSession() {
     try {
         const res = await fetch('/api/session', { cache: 'no-store' });
         const data = await res.json();
+        if (data.status === 'success' && data.data && data.must_change_password) {
+            // VAPT #1: temporary password must be replaced first (handled on the login page)
+            window.location.replace('/login.html');
+            return;
+        }
         if (data.status === 'success' && data.data) {
             currentUser = data.data;
             if (data.csrf_token) {
@@ -4877,36 +4882,83 @@ function resetUserFormPasswordVisibility() {
     toggleBtn.setAttribute('aria-label', 'Show password');
 }
 
-function generateDefaultOfficerPassword(name, dobVal) {
-    const cleanName = String(name || '').replace(/[^a-zA-Z]/g, '');
-    const normDob = normalizeDobForInput(dobVal);
-    if (!cleanName || !normDob) return '';
-    const raw4 = cleanName.slice(0, 4);
-    const prefix = raw4.charAt(0).toUpperCase() + raw4.slice(1).toLowerCase();
-    const parts = normDob.split('-');
-    if (parts.length !== 3) return '';
-    const ddmm = parts[2].padStart(2, '0') + parts[1].padStart(2, '0');
-    return `${prefix}@${ddmm}`;
-}
-window.generateDefaultOfficerPassword = generateDefaultOfficerPassword;
-
+// VAPT #1: passwords are never derived from the officer's name or date of birth.
+// A blank password on "Add User" makes the server issue a random temporary
+// password, shown once below; the officer must change it at first login.
 let userFormPasswordManuallyEdited = false;
 
 function maybeAutoFillCreateUserPassword() {
-    const userId = document.getElementById('user-form-id')?.value;
-    if (userId || userFormPasswordManuallyEdited) return;
-    const fname = document.getElementById('user-form-firstname')?.value || '';
-    const dobVal = document.getElementById('user-form-dob')?.value || '';
-    const pwdInput = document.getElementById('user-form-password');
-    if (!pwdInput) return;
-    const gen = generateDefaultOfficerPassword(fname, dobVal);
-    if (gen) {
-        pwdInput.value = gen;
-        if (typeof validateUserFieldInfoButton === 'function') {
-            validateUserFieldInfoButton('password');
-        }
-    }
+    /* intentionally empty: predictable default passwords were removed */
 }
+
+function credentialsToCsv(rows) {
+    const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+    return ['username,temporary_password', ...rows.map(r => q(r.username) + ',' + q(r.temporary_password))].join('\r\n') + '\r\n';
+}
+
+function showOneTimeCredentials(rows, title) {
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;z-index:100000;';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:var(--bg-card,#fff);color:var(--text-main,#111);max-width:560px;width:92%;max-height:80vh;overflow:auto;border-radius:12px;padding:1.25rem 1.4rem;box-shadow:0 20px 50px rgba(0,0,0,0.35);';
+    const h = document.createElement('h3');
+    h.textContent = title || 'Temporary password';
+    h.style.cssText = 'margin:0 0 0.5rem;font-size:1.05rem;';
+    const note = document.createElement('p');
+    note.textContent = 'These temporary passwords are shown only once and are not stored anywhere. Hand them over securely. Each officer must set a new password at first login.';
+    note.style.cssText = 'font-size:0.82rem;margin:0 0 0.8rem;color:var(--text-muted,#555);';
+    const table = document.createElement('table');
+    table.style.cssText = 'width:100%;border-collapse:collapse;font-size:0.85rem;margin-bottom:0.9rem;';
+    rows.forEach(r => {
+        const tr = document.createElement('tr');
+        const tdU = document.createElement('td');
+        tdU.textContent = r.username;
+        tdU.style.cssText = 'padding:4px 6px;border-bottom:1px solid rgba(128,128,128,0.25);font-weight:600;';
+        const tdP = document.createElement('td');
+        tdP.textContent = r.temporary_password;
+        tdP.style.cssText = 'padding:4px 6px;border-bottom:1px solid rgba(128,128,128,0.25);font-family:monospace;user-select:all;';
+        tr.append(tdU, tdP);
+        table.appendChild(tr);
+    });
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:0.5rem;justify-content:flex-end;flex-wrap:wrap;';
+    const mkBtn = (label, primary) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.className = primary ? 'btn btn-primary' : 'btn btn-secondary';
+        return b;
+    };
+    const copyBtn = mkBtn('Copy', false);
+    copyBtn.addEventListener('click', async () => {
+        const text = rows.map(r => r.username + '\t' + r.temporary_password).join('\n');
+        try { await navigator.clipboard.writeText(text); showToast('Copied to clipboard', 'success'); }
+        catch (e) { showToast('Copy failed - select the text manually', 'warning'); }
+    });
+    const dlBtn = mkBtn('Download CSV', false);
+    dlBtn.addEventListener('click', () => {
+        const blob = new Blob([credentialsToCsv(rows)], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'temporary_passwords.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    const closeBtn = mkBtn('I have saved them', true);
+    closeBtn.addEventListener('click', () => overlay.remove());
+    actions.append(copyBtn, dlBtn, closeBtn);
+    box.append(h, note, table, actions);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+    closeBtn.focus();
+}
+window.showOneTimeCredentials = showOneTimeCredentials;
 
 let dobCalViewYear = new Date().getFullYear();
 let dobCalViewMonth = new Date().getMonth();
@@ -5353,7 +5405,7 @@ function validateUserFieldInfoButton(fieldKey) {
     if (fieldKey === 'password') {
         const val = document.getElementById('user-form-password')?.value || '';
         if (!val) {
-            setUserFieldInfoState('password', 'neutral', 'Auto generated or formatted as NameFirst4letters@DDMM of DOB');
+            setUserFieldInfoState('password', 'neutral', 'Leave blank to generate a secure temporary password. If typed: 8+ characters with upper-case, lower-case, number and symbol, and no name, username or date of birth.');
             return;
         }
         const isStrong = val.length >= 8 &&
@@ -5364,7 +5416,7 @@ function validateUserFieldInfoButton(fieldKey) {
         setUserFieldInfoState(
             'password',
             isStrong ? 'valid' : 'invalid',
-            isStrong ? 'Valid password.' : 'Auto generated or formatted as NameFirst4letters@DDMM of DOB'
+            isStrong ? 'Valid password.' : 'Leave blank to generate a secure temporary password. If typed: 8+ characters with upper-case, lower-case, number and symbol, and no name, username or date of birth.'
         );
         return;
     }
@@ -5412,7 +5464,7 @@ function validateUserFieldInfoButton(fieldKey) {
 }
 
 function resetUserFieldInfoButtons() {
-    setUserFieldInfoState('password', 'neutral', 'Auto generated or formatted as NameFirst4letters@DDMM of DOB');
+    setUserFieldInfoState('password', 'neutral', 'Leave blank to generate a secure temporary password. If typed: 8+ characters with upper-case, lower-case, number and symbol, and no name, username or date of birth.');
     setUserFieldInfoState('email', 'neutral', "Email must contain '@' and a valid domain");
     setUserFieldInfoState('phone', 'neutral', 'Enter Valid 10 digit mobile number');
 }
@@ -5698,13 +5750,9 @@ async function submitUserForm() {
         return;
     }
 
-    if (isCreate && !password && firstname && dob) {
-        password = generateDefaultOfficerPassword(firstname, dob);
-    }
-
     if (isCreate) {
-        if (!username || !password || !firstname || !lastname || !email) {
-            showToast('Username, password, name, and email are required', 'error');
+        if (!username || !firstname || !lastname || !email) {
+            showToast('Username, name, and email are required', 'error');
             return;
         }
     } else {
@@ -5734,6 +5782,9 @@ async function submitUserForm() {
                 return;
             }
             currentUserId = data.data.id;
+            if (data.data && data.data.temporary_password) {
+                showOneTimeCredentials([{ username: data.data.username, temporary_password: data.data.temporary_password }], 'Temporary password for ' + data.data.username);
+            }
         } else {
             const updatePayload = { user_id: currentUserId, firstname, lastname, email, dob, doj, academic_year, phone, mobile: phone, suspended };
             const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
