@@ -1455,63 +1455,57 @@ $action = $_GET['action'] ?? '';
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $urlUserId = null;
 
-// Handle parameterized endpoints like /api/users/123/courses/assign
-if (preg_match('#^/api/users/(\d+)/courses/assign$#', $path, $pm)) {
+// Handle parameterized endpoints with encrypted IDs (ek_...)
+if (preg_match('#^/api/users/([A-Za-z0-9_-]+)/courses/assign$#', $path, $pm)) {
     $action = 'users-courses-assign';
-    $urlUserId = (int)$pm[1];
-} elseif (preg_match('#^/api/users/(\d+)/courses/remove$#', $path, $pm)) {
+    $urlUserId = decrypt_api_id('user', $pm[1]);
+} elseif (preg_match('#^/api/users/([A-Za-z0-9_-]+)/courses/remove$#', $path, $pm)) {
     $action = 'users-courses-remove';
-    $urlUserId = (int)$pm[1];
-} elseif (preg_match('#^/api/users/(\d+)/courses$#', $path, $pm)) {
+    $urlUserId = decrypt_api_id('user', $pm[1]);
+} elseif (preg_match('#^/api/users/([A-Za-z0-9_-]+)/courses$#', $path, $pm)) {
     $action = 'users-courses';
-    $urlUserId = (int)$pm[1];
-} elseif (preg_match('#^/api/users/(\d+)/delete$#', $path, $pm)) {
+    $urlUserId = decrypt_api_id('user', $pm[1]);
+} elseif (preg_match('#^/api/users/([A-Za-z0-9_-]+)/delete$#', $path, $pm)) {
     $action = 'users-delete';
-    $urlUserId = (int)$pm[1];
-} elseif (preg_match('#^/api/users/(\d+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
-    $action = 'users-delete';
-    $urlUserId = (int)$pm[1];
+    $urlUserId = decrypt_api_id('user', $pm[1]);
 } elseif (preg_match('#^/api/users/delete$#', $path, $pm)) {
     $action = 'users-delete';
-} elseif (preg_match('#^/api/course-ppts/(\d+)/preview$#', $path, $pm)) {
+} elseif (preg_match('#^/api/users/([A-Za-z0-9_-]+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
+    $action = 'users-delete';
+    $urlUserId = decrypt_api_id('user', $pm[1]);
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)/preview$#', $path, $pm)) {
     $action = 'course-ppts-preview';
-    $_GET['id'] = (int)$pm[1];
-} elseif (preg_match('#^/api/course-ppts/(\d+)/download(?:/(ppt|video|all))?$#', $path, $pm)) {
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)/download(?:/(ppt|video|all))?$#', $path, $pm)) {
     $action = 'course-ppts-download';
-    $_GET['id'] = (int)$pm[1];
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
     if (!empty($pm[2])) {
         $_GET['type'] = $pm[2];
     }
-} elseif (preg_match('#^/api/course-ppts/(\d+)/stream$#', $path, $pm)) {
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)/stream$#', $path, $pm)) {
     $action = 'course-ppts-stream';
-    $_GET['id'] = (int)$pm[1];
-} elseif (preg_match('#^/api/course-ppts/(\d+)/update$#', $path, $pm)) {
-    $action = 'course-ppts-update';
-    $_GET['id'] = (int)$pm[1];
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
 } elseif (preg_match('#^/api/course-ppts/update$#', $path, $pm)) {
     $action = 'course-ppts-update';
-} elseif (preg_match('#^/api/course-ppts/(\d+)/delete$#', $path, $pm)) {
-    $action = 'course-ppts-delete';
-    $_GET['id'] = (int)$pm[1];
-} elseif (preg_match('#^/api/course-ppts/(\d+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
-    $action = 'course-ppts-delete';
-    $_GET['id'] = (int)$pm[1];
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)/update$#', $path, $pm)) {
+    $action = 'course-ppts-update';
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
 } elseif (preg_match('#^/api/course-ppts/delete$#', $path, $pm)) {
     $action = 'course-ppts-delete';
-} elseif (preg_match('#^/api/commanders/(\d+)/delete$#', $path, $pm)) {
-    $action = 'commanders-delete';
-    $_GET['id'] = (int)$pm[1];
-} elseif (preg_match('#^/api/commanders/(\d+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
-    $action = 'commanders-delete';
-    $_GET['id'] = (int)$pm[1];
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)/delete$#', $path, $pm)) {
+    $action = 'course-ppts-delete';
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
+} elseif (preg_match('#^/api/course-ppts/([A-Za-z0-9_-]+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
+    $action = 'course-ppts-delete';
+    $_GET['id'] = decrypt_api_id('ppt', $pm[1]);
 } elseif (preg_match('#^/api/commanders/delete$#', $path, $pm)) {
     $action = 'commanders-delete';
-} elseif (preg_match('#^/api/current-commanders/(\d+)/delete$#', $path, $pm)) {
-    $action = 'current-commanders-delete';
-    $_GET['id'] = (int)$pm[1];
-} elseif (preg_match('#^/api/current-commanders/(\d+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
-    $action = 'current-commanders-delete';
-    $_GET['id'] = (int)$pm[1];
+} elseif (preg_match('#^/api/commanders/([A-Za-z0-9_-]+)/delete$#', $path, $pm)) {
+    $action = 'commanders-delete';
+    $_GET['id'] = decrypt_api_id('cmd', $pm[1]);
+} elseif (preg_match('#^/api/commanders/([A-Za-z0-9_-]+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
+    $action = 'commanders-delete';
+    $_GET['id'] = decrypt_api_id('cmd', $pm[1]);
 } elseif (preg_match('#^/api/current-commanders/delete$#', $path, $pm)) {
     $action = 'current-commanders-delete';
 } elseif (preg_match('#^/api/current-commanders/update$#', $path, $pm)) {
@@ -1522,6 +1516,12 @@ if (preg_match('#^/api/users/(\d+)/courses/assign$#', $path, $pm)) {
     $action = 'current-commanders-upload';
 } elseif (preg_match('#^/api/current-commanders$#', $path, $pm)) {
     $action = 'current-commanders';
+} elseif (preg_match('#^/api/current-commanders/([A-Za-z0-9_-]+)/delete$#', $path, $pm)) {
+    $action = 'current-commanders-delete';
+    $_GET['id'] = decrypt_api_id('curr_cmd', $pm[1]);
+} elseif (preg_match('#^/api/current-commanders/([A-Za-z0-9_-]+)$#', $path, $pm) && $_SERVER['REQUEST_METHOD'] === 'DELETE') {
+    $action = 'current-commanders-delete';
+    $_GET['id'] = decrypt_api_id('curr_cmd', $pm[1]);
 } elseif (empty($action)) {
     if (preg_match('#/api/([a-zA-Z0-9_/-]+)#', $path, $matches)) {
         $action = trim($matches[1], '/');
@@ -1604,7 +1604,174 @@ if (!$wifiCheck['allowed'] && !in_array($action, $wifiBypassActions, true)) {
     exit;
 }
 
+function ek_decrypt_request_ids(string $action, array &$body): void {
+    $idScopeByAction = [
+        'courses-delete' => 'course', 'course-update' => 'course',
+        'categories-delete' => 'cat',
+        'academic-years-delete' => 'ay',
+        'users-update' => 'user', 'users-delete' => 'user', 'users-update-role' => 'user', 'users-role' => 'user',
+        'course-ppts-update' => 'ppt', 'course-ppts-download' => 'ppt', 'course-ppts-preview' => 'ppt', 'course-ppts-stream' => 'ppt', 'course-ppts-delete' => 'ppt',
+        'commanders-image' => 'cmd', 'commanders-delete' => 'cmd',
+        'current-commanders-image' => 'curr_cmd', 'current-commanders-update' => 'curr_cmd', 'current-commanders-delete' => 'curr_cmd',
+    ];
+    $dec = static function(string $scope, $val): int {
+        if ($val === null || $val === '') return 0;
+        return decrypt_api_id($scope, $val);
+    };
+
+    if (isset($_GET['course_id'])) $_GET['course_id'] = $dec('course', $_GET['course_id']);
+    if (isset($_POST['course_id'])) $_POST['course_id'] = $dec('course', $_POST['course_id']);
+    if (isset($body['course_id'])) $body['course_id'] = $dec('course', $body['course_id']);
+
+    if (isset($_GET['user_id'])) $_GET['user_id'] = $dec('user', $_GET['user_id']);
+    if (isset($_POST['user_id'])) $_POST['user_id'] = $dec('user', $_POST['user_id']);
+    if (isset($body['user_id']) && !is_int($body['user_id'])) $body['user_id'] = $dec('user', $body['user_id']);
+
+    if (isset($body['admin_id'])) $body['admin_id'] = $dec('user', $body['admin_id']);
+    if (isset($body['category'])) $body['category'] = $dec('cat', $body['category']);
+    if (isset($body['category_id'])) $body['category_id'] = $dec('cat', $body['category_id']);
+    if (isset($body['academic_year_id'])) $body['academic_year_id'] = $dec('ay', $body['academic_year_id']);
+    if (isset($body['parent'])) $body['parent'] = $dec('cat', $body['parent']);
+    if (isset($_POST['ppt_id'])) $_POST['ppt_id'] = $dec('ppt', $_POST['ppt_id']);
+    if (isset($body['ppt_id'])) $body['ppt_id'] = $dec('ppt', $body['ppt_id']);
+
+    if (isset($body['user_ids']) && is_array($body['user_ids'])) {
+        $body['user_ids'] = array_map(fn($v) => $dec('user', $v), $body['user_ids']);
+    }
+    if (isset($body['course_ids']) && is_array($body['course_ids'])) {
+        $body['course_ids'] = array_map(fn($v) => $dec('course', $v), $body['course_ids']);
+    }
+    if (isset($body['admin_ids']) && is_array($body['admin_ids'])) {
+        $body['admin_ids'] = array_map(fn($v) => $dec('user', $v), $body['admin_ids']);
+    }
+    if (isset($body['base_id'])) {
+        $bScope = str_starts_with($action, 'current-commanders') ? 'curr_cmd' : 'cmd';
+        $body['base_id'] = $dec($bScope, $body['base_id']);
+    }
+    if (isset($idScopeByAction[$action])) {
+        $sc = $idScopeByAction[$action];
+        if (isset($_GET['id']) && !is_int($_GET['id'])) $_GET['id'] = $dec($sc, $_GET['id']);
+        if (isset($_POST['id'])) $_POST['id'] = $dec($sc, $_POST['id']);
+        if (isset($body['id'])) $body['id'] = $dec($sc, $body['id']);
+    }
+    // Re-key delete_tokens map from encrypted user IDs to decrypted integer IDs
+    if ($action === 'users-bulk-delete' && isset($body['delete_tokens']) && is_array($body['delete_tokens'])) {
+        $mapped = [];
+        foreach ($body['delete_tokens'] as $k => $tok) {
+            $uid = $dec('user', $k);
+            if ($uid > 0) $mapped[$uid] = $tok;
+        }
+        $body['delete_tokens'] = $mapped;
+    }
+}
+
+function ek_encrypt_response_ids(string $action, array $res): array {
+    $encUserList = static function(array $arr): array {
+        foreach ($arr as &$u) {
+            if (!is_array($u)) continue;
+            if (isset($u['id']) && is_numeric($u['id'])) $u['id'] = encrypt_api_id('user', (int)$u['id']);
+            if (isset($u['course_ids']) && is_array($u['course_ids'])) $u['course_ids'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['course_ids']);
+            if (isset($u['assigned_courses']) && is_array($u['assigned_courses'])) $u['assigned_courses'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['assigned_courses']);
+            if (isset($u['courses']) && is_array($u['courses'])) {
+                foreach ($u['courses'] as &$c) {
+                    if (is_array($c) && isset($c['id'])) $c['id'] = encrypt_api_id('course', (int)$c['id']);
+                }
+            }
+        }
+        return $arr;
+    };
+    $encCourse = static function(array $c): array {
+        if (isset($c['id']) && is_numeric($c['id'])) $c['id'] = encrypt_api_id('course', (int)$c['id']);
+        if (isset($c['category']) && is_numeric($c['category'])) $c['category'] = encrypt_api_id('cat', (int)$c['category']);
+        if (isset($c['category_id']) && is_numeric($c['category_id'])) $c['category_id'] = encrypt_api_id('cat', (int)$c['category_id']);
+        if (isset($c['course_admin_ids']) && is_array($c['course_admin_ids'])) $c['course_admin_ids'] = array_map(fn($v) => encrypt_api_id('user', (int)$v), $c['course_admin_ids']);
+        foreach (['assigned_admins', 'course_admins'] as $k) {
+            if (isset($c[$k]) && is_array($c[$k])) {
+                foreach ($c[$k] as &$a) {
+                    if (is_array($a) && isset($a['id'])) $a['id'] = encrypt_api_id('user', (int)$a['id']);
+                }
+            }
+        }
+        return $c;
+    };
+
+    if (in_array($action, ['login', 'session'], true) && isset($res['data']['user']) && is_array($res['data']['user'])) {
+        $u = &$res['data']['user'];
+        if (isset($u['id']) && is_numeric($u['id'])) $u['id'] = encrypt_api_id('user', (int)$u['id']);
+        if (isset($u['assigned_courses']) && is_array($u['assigned_courses'])) $u['assigned_courses'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['assigned_courses']);
+        if (isset($u['enrolled_courses']) && is_array($u['enrolled_courses'])) {
+            foreach ($u['enrolled_courses'] as &$ec) {
+                if (is_array($ec)) $ec = $encCourse($ec);
+            }
+        }
+    } elseif ($action === 'courses' && isset($res['data']) && is_array($res['data'])) {
+        foreach ($res['data'] as &$c) { if (is_array($c)) $c = $encCourse($c); }
+    } elseif ($action === 'courses-create' && isset($res['data']) && is_array($res['data'])) {
+        $res['data'] = $encCourse($res['data']);
+    } elseif (in_array($action, ['categories', 'categories-create'], true) && isset($res['data']) && is_array($res['data'])) {
+        $encCat = static function(array $cat): array {
+            if (isset($cat['id']) && is_numeric($cat['id'])) $cat['id'] = encrypt_api_id('cat', (int)$cat['id']);
+            if (isset($cat['parent']) && is_numeric($cat['parent'])) $cat['parent'] = encrypt_api_id('cat', (int)$cat['parent']);
+            return $cat;
+        };
+        if (isset($res['data']['id'])) $res['data'] = $encCat($res['data']);
+        else { foreach ($res['data'] as &$cat) { if (is_array($cat)) $cat = $encCat($cat); } }
+    } elseif (in_array($action, ['academic-years', 'academic-years-create'], true) && isset($res['data']) && is_array($res['data'])) {
+        if (isset($res['data']['id'])) $res['data']['id'] = encrypt_api_id('ay', (int)$res['data']['id']);
+        else { foreach ($res['data'] as &$ay) { if (is_array($ay) && isset($ay['id'])) $ay['id'] = encrypt_api_id('ay', (int)$ay['id']); } }
+    } elseif (in_array($action, ['users', 'course-admins'], true) && isset($res['data']) && is_array($res['data'])) {
+        $res['data'] = $encUserList($res['data']);
+    } elseif (in_array($action, ['users-create', 'users-update'], true) && isset($res['data']) && is_array($res['data'])) {
+        if (isset($res['data']['id'])) $res['data']['id'] = encrypt_api_id('user', (int)$res['data']['id']);
+    } elseif ($action === 'users-courses' && isset($res['data']) && is_array($res['data'])) {
+        if (isset($res['data']['user_id'])) $res['data']['user_id'] = encrypt_api_id('user', (int)$res['data']['user_id']);
+        if (isset($res['data']['courses']) && is_array($res['data']['courses'])) {
+            foreach ($res['data']['courses'] as &$c) { if (is_array($c)) $c = $encCourse($c); }
+        }
+    } elseif ($action === 'course-enrolled' && isset($res['data']) && is_array($res['data'])) {
+        if (isset($res['data']['course_id'])) $res['data']['course_id'] = encrypt_api_id('course', (int)$res['data']['course_id']);
+        if (isset($res['data']['enrolled']) && is_array($res['data']['enrolled'])) $res['data']['enrolled'] = $encUserList($res['data']['enrolled']);
+        if (isset($res['data']['available']) && is_array($res['data']['available'])) $res['data']['available'] = $encUserList($res['data']['available']);
+    } elseif (in_array($action, ['sections', 'section-add'], true) && isset($res['data']) && is_array($res['data'])) {
+        if (isset($res['data']['id'])) $res['data']['id'] = encrypt_api_id('sec', (int)$res['data']['id']);
+        else { foreach ($res['data'] as &$s) { if (is_array($s) && isset($s['id'])) $s['id'] = encrypt_api_id('sec', (int)$s['id']); } }
+    } elseif (in_array($action, ['course-ppts', 'course-ppts-upload', 'course-ppts-update'], true) && isset($res['data']) && is_array($res['data'])) {
+        $encPpt = static function(array $p): array {
+            if (isset($p['id']) && is_numeric($p['id'])) $p['id'] = encrypt_api_id('ppt', (int)$p['id']);
+            if (isset($p['course_id']) && is_numeric($p['course_id'])) $p['course_id'] = encrypt_api_id('course', (int)$p['course_id']);
+            return $p;
+        };
+        if (isset($res['data']['id'])) $res['data'] = $encPpt($res['data']);
+        else { foreach ($res['data'] as &$p) { if (is_array($p)) $p = $encPpt($p); } }
+    } elseif ($action === 'course-ppts-preview' && isset($res['data']['pdf_url'])) {
+        $res['data']['pdf_url'] = preg_replace_callback('#^(/api/course-ppts/)(\d+)(/preview)#', fn($m) => $m[1] . encrypt_api_id('ppt', (int)$m[2]) . $m[3], $res['data']['pdf_url']);
+    } elseif (in_array($action, ['commanders', 'commanders-upload', 'current-commanders', 'current-commanders-update', 'current-commanders-upload'], true)) {
+        $scope = str_starts_with($action, 'current-') ? 'curr_cmd' : 'cmd';
+        $encCmd = static function(array $c) use ($scope): array {
+            if (isset($c['id']) && is_numeric($c['id'])) $c['id'] = encrypt_api_id($scope, (int)$c['id']);
+            if (isset($c['base_id']) && is_numeric($c['base_id'])) $c['base_id'] = encrypt_api_id($scope, (int)$c['base_id']);
+            if (isset($c['db_id']) && is_numeric($c['db_id'])) $c['db_id'] = encrypt_api_id($scope, (int)$c['db_id']);
+            if (isset($c['image_url']) && is_string($c['image_url'])) {
+                $c['image_url'] = preg_replace_callback('#(\?id=)(\d+)#', fn($m) => $m[1] . encrypt_api_id($scope, (int)$m[2]), $c['image_url']);
+            }
+            return $c;
+        };
+        if (isset($res['commanders']) && is_array($res['commanders'])) {
+            foreach ($res['commanders'] as &$c) { if (is_array($c)) $c = $encCmd($c); }
+        }
+        if (isset($res['data']) && is_array($res['data'])) {
+            if (isset($res['data']['id']) || isset($res['data']['db_id'])) $res['data'] = $encCmd($res['data']);
+        }
+    } elseif ($action === 'roles' && isset($res['data']) && is_array($res['data'])) {
+        foreach ($res['data'] as &$r) { if (is_array($r) && isset($r['id'])) $r['id'] = encrypt_api_id('role', (int)$r['id']); }
+    }
+    return $res;
+}
+
+ek_decrypt_request_ids($action, $body);
+
 try {
+    ob_start();
     switch ($action) {
 
         // =====================================================================
@@ -2665,6 +2832,7 @@ try {
                 if ($allowedCatIds !== null && !in_array((int)$row['id'], $allowedCatIds, true)) {
                     continue;
                 }
+                $row['is_system'] = ((int)$row['id'] <= 2);
                 $row['course_count'] = (int)$row['course_count'];
                 // VAPT #8: students only receive the names of their own categories,
                 // not internal identifiers, hierarchy or course counts
@@ -2677,7 +2845,7 @@ try {
             break;
 
         // =====================================================================
-        // CATEGORIES: Create (Institute Admin & Course Admin)
+        // CATEGORIES: Create (Institute Admin ONLY)
         // =====================================================================
         case 'categories-create':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -2685,7 +2853,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
                 break;
             }
-            require_role(['instituteadmin', 'courseadmin']);
+            require_role(['instituteadmin']);
 
             $name = trim($body['name'] ?? '');
             $code = trim($body['idnumber'] ?? $body['code'] ?? '');
@@ -2793,7 +2961,7 @@ try {
             break;
 
         // =====================================================================
-        // CATEGORIES: Delete (Institute Admin & Course Admin)
+        // CATEGORIES: Delete (Institute Admin ONLY)
         // =====================================================================
         case 'categories-delete':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
@@ -2801,7 +2969,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
                 break;
             }
-            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            $currentUser = require_role(['instituteadmin']);
 
             $catId = (int)($body['category_id'] ?? $body['id'] ?? ($_GET['id'] ?? 0));
             if ($catId <= 2) {
@@ -2856,7 +3024,7 @@ try {
         // ACADEMIC YEARS: List
         // =====================================================================
         case 'academic-years':
-            require_auth();
+            $ayUser = require_auth();
             ensure_otc_academic_years_table($mysqli);
             ensure_otc_user_profiles_table($mysqli);
             $result = $mysqli->query("
@@ -2872,10 +3040,15 @@ try {
                 ORDER BY ay.name ASC, ay.id ASC
             ");
             $years = [];
+            $isInstAdminAy = (($ayUser['role'] ?? 'student') === 'instituteadmin');
             if ($result) {
                 while ($row = $result->fetch_assoc()) {
                     $row['id'] = (int)$row['id'];
-                    $row['user_count'] = (int)$row['user_count'];
+                    if ($isInstAdminAy) {
+                        $row['user_count'] = (int)$row['user_count'];
+                    } else {
+                        unset($row['user_count']);
+                    }
                     $years[] = $row;
                 }
                 $result->free();
@@ -2884,7 +3057,7 @@ try {
             break;
 
         // =====================================================================
-        // ACADEMIC YEARS: Create (Institute Admin & Course Admin)
+        // ACADEMIC YEARS: Create (Institute Admin ONLY)
         // =====================================================================
         case 'academic-years-create':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -2892,7 +3065,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
                 break;
             }
-            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            $currentUser = require_role(['instituteadmin']);
             ensure_otc_academic_years_table($mysqli);
 
             $name = trim((string)($body['name'] ?? ''));
@@ -2938,7 +3111,7 @@ try {
             break;
 
         // =====================================================================
-        // ACADEMIC YEARS: Delete (Institute Admin & Course Admin)
+        // ACADEMIC YEARS: Delete (Institute Admin ONLY)
         // =====================================================================
         case 'academic-years-delete':
             if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
@@ -2946,7 +3119,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
                 break;
             }
-            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            $currentUser = require_role(['instituteadmin']);
             ensure_otc_academic_years_table($mysqli);
             ensure_otc_user_profiles_table($mysqli);
 
@@ -5338,7 +5511,7 @@ try {
         // COURSE ADMINS: List users eligible as course administrators
         // =====================================================================
         case 'course-admins':
-            require_auth();
+            require_role(['instituteadmin']);
             $sql = "SELECT DISTINCT u.id, u.firstname, u.lastname, u.username 
                     FROM mdl_user u 
                     JOIN mdl_role_assignments ra ON ra.userid = u.id 
@@ -5894,7 +6067,7 @@ try {
         // ROLES: List configured roles
         // =====================================================================
         case 'roles':
-            require_auth();
+            require_role(['instituteadmin']);
             $result = $mysqli->query("
                 SELECT r.id, r.name, r.shortname, r.archetype, r.description 
                 FROM mdl_role r 
@@ -6049,7 +6222,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
                 break;
             }
-            $currentUser = require_auth();
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
 
             $courseId = (int)($body['course_id'] ?? ($_POST['course_id'] ?? 0));
             $title = trim($body['title'] ?? ($_POST['title'] ?? ''));
@@ -6342,7 +6515,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
                 break;
             }
-            $currentUser = require_auth();
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
 
             $pptId = (int)($_POST['id'] ?? ($_POST['ppt_id'] ?? ($_GET['id'] ?? ($body['id'] ?? 0))));
             if ($pptId < 1) {
@@ -7069,7 +7242,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST or DELETE method required']);
                 break;
             }
-            $currentUser = require_auth();
+            $currentUser = require_role(['instituteadmin', 'courseadmin']);
 
             $pptId = (int)($_GET['id'] ?? ($body['id'] ?? ($body['ppt_id'] ?? 0)));
             if ($pptId < 1) {
@@ -7184,7 +7357,7 @@ try {
                     'id' => $i,
                     'base_id' => $i,
                     'type' => 'base',
-                    'image_url' => "previouscomd/{$i}.jpg",
+                    'image_url' => '/api/commanders/image?base=' . encrypt_api_id('cmd_base', $i) . '&sig=' . sign_resource_id('cmd_base', $i),
                     'title' => 'Previous Commander of Officers Training College',
                     'sub_title' => 'Officers Training College, AMC Centre and College, Lucknow'
                 ];
@@ -7205,6 +7378,14 @@ try {
                         'timecreated' => (int)$row['timecreated']
                     ];
                 }
+            }
+
+            if (($currentUser['role'] ?? 'student') !== 'instituteadmin') {
+                $commandersList = array_map(static fn($item) => [
+                    'image_url' => $item['image_url'],
+                    'title' => $item['title'],
+                    'sub_title' => $item['sub_title']
+                ], $commandersList);
             }
 
             echo json_encode([
@@ -7352,8 +7533,30 @@ try {
 
         case 'commanders-image':
             $currentUser = require_auth();
-            $dbId = (int)($_GET['id'] ?? 0);
             $sig = (string)($_GET['sig'] ?? '');
+            if (isset($_GET['base'])) {
+                $baseId = decrypt_api_id('cmd_base', $_GET['base']);
+                if ($baseId < 1 || $baseId > 31 || !verify_resource_sig('cmd_base', $baseId, $sig)) {
+                    http_response_code(403);
+                    echo json_encode(['status' => 'error', 'message' => 'Valid signed commander image request required']);
+                    break;
+                }
+                $baseDir = realpath('/var/www/frontend/previouscomd') ?: realpath(__DIR__ . '/../frontend/previouscomd');
+                $realBasePath = $baseDir ? realpath($baseDir . '/' . $baseId . '.jpg') : false;
+                if (!$realBasePath || !$baseDir || !str_starts_with($realBasePath, $baseDir) || !is_file($realBasePath)) {
+                    http_response_code(404);
+                    echo json_encode(['status' => 'error', 'message' => 'Commander image file missing']);
+                    break;
+                }
+                while (ob_get_level()) { ob_end_clean(); }
+                header('Content-Type: image/jpeg', true);
+                header('Content-Length: ' . filesize($realBasePath));
+                header('Cache-Control: private, max-age=86400');
+                header('X-Content-Type-Options: nosniff');
+                readfile($realBasePath);
+                exit;
+            }
+            $dbId = (int)($_GET['id'] ?? 0);
 
             if ($dbId < 1 || !verify_resource_sig('cmd_img', $dbId, $sig)) {
                 http_response_code(403);
@@ -7545,13 +7748,13 @@ try {
             }
 
             $currentList = [];
-            // Baseline current commander (1.jpg served by frontend proxy at currentcomd/1.jpg)
+            // Baseline current commander served through authenticated signed API
             if (!in_array(1, $hiddenBaseIds, true)) {
                 $currentList[] = [
                     'id' => 1,
                     'base_id' => 1,
                     'type' => 'base',
-                    'image_url' => 'currentcomd/1.jpg',
+                    'image_url' => '/api/current-commanders/image?base=' . encrypt_api_id('curr_cmd_base', 1) . '&sig=' . sign_resource_id('curr_cmd_base', 1),
                     'title' => $defaultCommandantName,
                     'sub_title' => $defaultCommandantRole,
                     'banner_title' => $defaultBannerTitle,
@@ -7581,6 +7784,16 @@ try {
                         'timecreated' => (int)$row['timecreated']
                     ];
                 }
+            }
+
+            if (($currentUser['role'] ?? 'student') !== 'instituteadmin') {
+                $currentList = array_map(static fn($item) => [
+                    'image_url' => $item['image_url'],
+                    'title' => $item['title'],
+                    'sub_title' => $item['sub_title'],
+                    'banner_title' => $item['banner_title'],
+                    'bio_data' => $item['bio_data']
+                ], $currentList);
             }
 
             echo json_encode([
@@ -7806,8 +8019,30 @@ try {
 
         case 'current-commanders-image':
             $currentUser = require_auth();
-            $dbId = (int)($_GET['id'] ?? 0);
             $sig = (string)($_GET['sig'] ?? '');
+            if (isset($_GET['base'])) {
+                $baseId = decrypt_api_id('curr_cmd_base', $_GET['base']);
+                if ($baseId !== 1 || !verify_resource_sig('curr_cmd_base', $baseId, $sig)) {
+                    http_response_code(403);
+                    echo json_encode(['status' => 'error', 'message' => 'Valid signed commander image request required']);
+                    break;
+                }
+                $baseDir = realpath('/var/www/frontend/currentcomd') ?: realpath(__DIR__ . '/../frontend/currentcomd');
+                $realBasePath = $baseDir ? realpath($baseDir . '/' . $baseId . '.jpg') : false;
+                if (!$realBasePath || !$baseDir || !str_starts_with($realBasePath, $baseDir) || !is_file($realBasePath)) {
+                    http_response_code(404);
+                    echo json_encode(['status' => 'error', 'message' => 'Commander image file missing']);
+                    break;
+                }
+                while (ob_get_level()) { ob_end_clean(); }
+                header('Content-Type: image/jpeg', true);
+                header('Content-Length: ' . filesize($realBasePath));
+                header('Cache-Control: private, max-age=86400');
+                header('X-Content-Type-Options: nosniff');
+                readfile($realBasePath);
+                exit;
+            }
+            $dbId = (int)($_GET['id'] ?? 0);
 
             if ($dbId < 1 || !verify_resource_sig('curr_cmd_img', $dbId, $sig)) {
                 http_response_code(403);
@@ -7950,7 +8185,14 @@ try {
             echo json_encode(['status' => 'error', 'message' => 'Requested endpoint not found']);
             break;
     }
+    $rawOut = ob_get_clean();
+    if ($rawOut !== false && $rawOut !== '' && ($decodedOut = json_decode($rawOut, true)) !== null && is_array($decodedOut)) {
+        echo json_encode(ek_encrypt_response_ids($action, $decodedOut));
+    } else {
+        echo $rawOut;
+    }
 } catch (Throwable $e) {
+    if (ob_get_level()) { ob_end_clean(); }
     error_log("API Error [{$action}]: " . $e->getMessage() . "\n" . $e->getTraceAsString());
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');

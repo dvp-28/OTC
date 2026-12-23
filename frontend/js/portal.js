@@ -1,3 +1,5 @@
+function normId(v) { return (v === null || v === undefined || v === 0 || v === "0") ? "" : String(v); }
+
 /**
  * DRONACHARYA LMS - Authenticated Portal Logic
  * Role-based UI: Institute Admin | Course Admin | Student Officer
@@ -686,7 +688,7 @@ async function loadDashboardData() {
         if (rMod) rMod.textContent = 'Continue your training in ' + first.fullname;
         const rBar = document.getElementById('resume-progress-bar');
         if (rBar) rBar.style.width = '29%';
-        activeCourseId = parseInt(first.id);
+        activeCourseId = normId(first.id);
     } else {
         const rName = document.getElementById('resume-course-name');
         if (rName) rName.textContent = 'No courses assigned';
@@ -784,7 +786,7 @@ function renderManageCategoriesList() {
     const visibleCats = (courseCategories || []).filter(cat => {
         if (cat.id == 1 && cat.name === 'Category 1') return false;
         if (cat.id == 2 && (cat.name || '').includes('AMC Centre')) return false;
-        return parseInt(cat.id, 10) > 2;
+        return !cat.is_system;
     });
 
     if (visibleCats.length === 0) {
@@ -793,7 +795,7 @@ function renderManageCategoriesList() {
     }
 
     listEl.innerHTML = visibleCats.map(cat => {
-        const cid = parseInt(cat.id, 10);
+        const cid = normId(cat.id);
         const count = parseInt(cat.course_count || 0, 10);
         const safeName = escJs(cat.name || '');
         const hasCourses = count > 0;
@@ -809,7 +811,7 @@ function renderManageCategoriesList() {
                     <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(cat.name)}</span>
                     <span style="font-size: 0.72rem; color: var(--text-muted); white-space: nowrap;">(${count} ${count === 1 ? 'course' : 'courses'})</span>
                 </div>
-                <button type="button" onclick="confirmDeleteCategory(${cid}, '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(cat.name)}" style="${delStyle}">
+                <button type="button" onclick="confirmDeleteCategory('${cid}', '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(cat.name)}" style="${delStyle}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                 </button>
             </div>
@@ -832,7 +834,7 @@ function confirmDeleteCategory(catId, catName, courseCount) {
 window.confirmDeleteCategory = confirmDeleteCategory;
 
 async function submitDeleteCategory() {
-    const catId = parseInt(document.getElementById('delete-category-id')?.value || '0', 10);
+    const catId = normId(document.getElementById('delete-category-id')?.value);
     if (!catId) return;
 
     const btn = document.getElementById('btn-confirm-delete-category');
@@ -1011,7 +1013,7 @@ function renderManageAcademicYearsList() {
     }
 
     listEl.innerHTML = list.map(ay => {
-        const aid = parseInt(ay.id, 10);
+        const aid = normId(ay.id);
         const count = parseInt(ay.user_count || 0, 10);
         const safeName = escJs(ay.name || '');
         const hasUsers = count > 0;
@@ -1027,7 +1029,7 @@ function renderManageAcademicYearsList() {
                     <span style="font-size: 0.86rem; font-weight: 600; color: var(--text-main); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(ay.name)}</span>
                     <span style="font-size: 0.72rem; color: var(--text-muted); white-space: nowrap;">(${count} ${count === 1 ? 'user' : 'users'})</span>
                 </div>
-                <button type="button" onclick="confirmDeleteAcademicYear(${aid}, '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(ay.name)}" style="${delStyle}">
+                <button type="button" onclick="confirmDeleteAcademicYear('${aid}', '${safeName}', ${count})" title="${esc(delTitle)}" aria-label="Delete ${esc(ay.name)}" style="${delStyle}">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                 </button>
             </div>
@@ -1050,7 +1052,7 @@ function confirmDeleteAcademicYear(ayId, ayName, userCount) {
 window.confirmDeleteAcademicYear = confirmDeleteAcademicYear;
 
 async function submitDeleteAcademicYear() {
-    const ayId = parseInt(document.getElementById('delete-academic-year-id')?.value || '0', 10);
+    const ayId = normId(document.getElementById('delete-academic-year-id')?.value);
     if (!ayId) return;
 
     const btn = document.getElementById('btn-confirm-delete-academic-year');
@@ -1278,7 +1280,7 @@ function renderDashboardMockupGrid() {
             </div>
 
             ${(currentUser && (currentUser.role === 'instituteadmin' || currentUser.role === 'courseadmin')) ? `
-            <button type="button" class="btn-mockup-console cadre-${cadre}" onclick="openCourseEnrolledModal(${c.id})">
+            <button type="button" class="btn-mockup-console cadre-${cadre}" onclick="openCourseEnrolledModal('${c.id}')">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                 <span>Enrolled</span>
             </button>
@@ -1317,8 +1319,8 @@ async function openCourseEnrolledModal(courseId) {
     const actionTh = document.getElementById('course-enrolled-action-th');
     if (!modal || !tbody) return;
 
-    activeEnrolledCourseId = parseInt(courseId, 10);
-    const course = courses.find(c => parseInt(c.id, 10) === activeEnrolledCourseId);
+    activeEnrolledCourseId = normId(courseId);
+    const course = courses.find(c => normId(c.id) === activeEnrolledCourseId);
     activeEnrolledCourseCanEdit = !!(course && course.can_edit) || (currentUser && currentUser.role === 'instituteadmin');
     activeEnrolledCourseShortname = (course && course.shortname) ? course.shortname : `course_${activeEnrolledCourseId}`;
     activeEnrolledCourseDisplayTitle = course
@@ -1374,7 +1376,7 @@ async function refreshCourseEnrolledModal() {
                 : `<span class="badge-status-active"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#22c55e;"></span>Active</span>`;
             const actionCell = activeEnrolledCourseCanEdit ? `
                 <td style="text-align: right;">
-                    <button type="button" class="btn-card danger btn-table-action" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Delete Student from Course" aria-label="Delete Student" onclick="confirmRemoveCourseStudent(${u.id}, '${esc(u.username)}', '${esc(fullName)}')">
+                    <button type="button" class="btn-card danger btn-table-action" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Delete Student from Course" aria-label="Delete Student" onclick="confirmRemoveCourseStudent('${u.id}', '${esc(u.username)}', '${esc(fullName)}')">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
                     </button>
                 </td>` : '';
@@ -1449,7 +1451,7 @@ function filterCourseAddStudents(query = '') {
             resultsEl.innerHTML = matches.map(s => {
                 const name = `${s.firstname || ''} ${s.lastname || ''}`.trim();
                 const isSelected = String(selectEl.value) === String(s.id);
-                return `<button type="button" onclick="selectCourseAddStudentMatch(${s.id})" style="width: 100%; text-align: left; padding: 0.5rem 0.75rem; border: none; border-bottom: 1px solid var(--border-subtle); background: ${isSelected ? 'rgba(139, 30, 47, 0.14)' : 'transparent'}; color: var(--text-main); font-size: 0.82rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+                return `<button type="button" onclick="selectCourseAddStudentMatch('${s.id}')" style="width: 100%; text-align: left; padding: 0.5rem 0.75rem; border: none; border-bottom: 1px solid var(--border-subtle); background: ${isSelected ? 'rgba(139, 30, 47, 0.14)' : 'transparent'}; color: var(--text-main); font-size: 0.82rem; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
                     <span><strong>${esc(s.username)}</strong> — ${esc(name)}</span>
                 </button>`;
             }).join('');
@@ -1590,7 +1592,7 @@ async function submitAddCourseStudent() {
     const selectEl = document.getElementById('course-add-student-select');
     const statusBox = document.getElementById('course-add-student-status');
     const submitBtn = document.getElementById('btn-submit-course-add-student');
-    const selectedUserId = selectEl ? parseInt(selectEl.value, 10) : 0;
+    const selectedUserId = selectEl ? normId(selectEl.value) : '';
 
     if ((!selectedUserId || isNaN(selectedUserId)) && !selectedCourseStudentFile) {
         showToast('Please select a student or choose a CSV/Excel file', 'error');
@@ -1699,7 +1701,7 @@ function confirmRemoveCourseStudent(userId, username, fullName) {
 window.confirmRemoveCourseStudent = confirmRemoveCourseStudent;
 
 async function submitRemoveCourseStudent() {
-    const userId = parseInt(document.getElementById('remove-course-student-userid').value, 10);
+    const userId = normId(document.getElementById('remove-course-student-userid').value);
     if (!userId || !activeEnrolledCourseId) return;
 
     const btn = document.getElementById('btn-confirm-remove-course-student');
@@ -1852,12 +1854,12 @@ function renderCourses(filter) {
                 </div>
                 <div class="course-progress-section" style="padding-top: 0; margin-top: 0; border-top: none;">
                     <div class="card-actions">
-                        <button class="btn-card primary" onclick="openClassroom(${c.id})" title="${openBtnLabel}">
+                        <button class="btn-card primary" onclick="openClassroom('${c.id}')" title="${openBtnLabel}">
                             ${openIconSvg}
                             <span>${openBtnLabel}</span>
                         </button>
                         ${canEdit ? `
-                        <button class="btn-card" onclick="openEditCourseModal(${c.id})" title="Edit Course Details">
+                        <button class="btn-card" onclick="openEditCourseModal('${c.id}')" title="Edit Course Details">
                             ${editIconSvg}
                             <span>Edit</span>
                         </button>` : ''}
@@ -1873,12 +1875,12 @@ function renderCourses(filter) {
                 ${summaryMetaHtml}
                 <div class="course-progress-section">
                     <div class="card-actions">
-                        <button class="btn-card primary" onclick="openClassroom(${c.id})" title="${openBtnLabel}">
+                        <button class="btn-card primary" onclick="openClassroom('${c.id}')" title="${openBtnLabel}">
                             ${openIconSvg}
                             <span>${openBtnLabel}</span>
                         </button>
                         ${canEdit ? `
-                        <button class="btn-card" onclick="openEditCourseModal(${c.id})" title="Edit Course Details">
+                        <button class="btn-card" onclick="openEditCourseModal('${c.id}')" title="Edit Course Details">
                             ${editIconSvg}
                             <span>Edit</span>
                         </button>` : ''}
@@ -1907,7 +1909,7 @@ function renderCourses(filter) {
 // CLASSROOM
 // ============================================================
 async function openClassroom(courseId) {
-    activeCourseId = parseInt(courseId);
+    activeCourseId = normId(courseId);
     selectedChapterIds.clear();
     classroomSortField = null;
     classroomSortDir = 'asc';
@@ -1917,9 +1919,9 @@ async function openClassroom(courseId) {
     // Hide video player so classroom starts cleanly in PPT list mode
     closeClassroomVideo();
 
-    let course = courses.find(c => parseInt(c.id) === activeCourseId);
+    let course = courses.find(c => normId(c.id) === activeCourseId);
     if (!course && currentUser && currentUser.enrolled_courses) {
-        course = currentUser.enrolled_courses.find(c => parseInt(c.id) === activeCourseId);
+        course = currentUser.enrolled_courses.find(c => normId(c.id) === activeCourseId);
     }
     if (course) {
         const courseDisplayName = course.shortname + ' - ' + course.fullname;
@@ -1969,7 +1971,7 @@ function renderClassroomPlaylist(ppts) {
     }
 
     ppts.forEach((ppt, idx) => {
-        const isPlayingThis = (activePlayingPptId === parseInt(ppt.id));
+        const isPlayingThis = (activePlayingPptId === normId(ppt.id));
         const safeTitle = escJs(ppt.title);
 
         const item = document.createElement('li');
@@ -2000,7 +2002,7 @@ window.renderClassroomPlaylist = renderClassroomPlaylist;
 
 function playNextPlaylistPpt() {
     if (!currentLoadedPpts || currentLoadedPpts.length === 0) return;
-    const currentIdx = currentLoadedPpts.findIndex(p => parseInt(p.id) === activePlayingPptId);
+    const currentIdx = currentLoadedPpts.findIndex(p => normId(p.id) === activePlayingPptId);
     if (currentIdx !== -1 && currentIdx + 1 < currentLoadedPpts.length) {
         const nextPpt = currentLoadedPpts[currentIdx + 1];
         playPptVideo(nextPpt.id, nextPpt.title);
@@ -2010,7 +2012,7 @@ window.playNextPlaylistPpt = playNextPlaylistPpt;
 
 function playPrevPlaylistPpt() {
     if (!currentLoadedPpts || currentLoadedPpts.length === 0) return;
-    const currentIdx = currentLoadedPpts.findIndex(p => parseInt(p.id) === activePlayingPptId);
+    const currentIdx = currentLoadedPpts.findIndex(p => normId(p.id) === activePlayingPptId);
     if (currentIdx > 0) {
         const prevPpt = currentLoadedPpts[currentIdx - 1];
         playPptVideo(prevPpt.id, prevPpt.title);
@@ -2051,7 +2053,7 @@ window.hideGlobalLoader = hideGlobalLoader;
 // VIDEO THEATER & PLAYER CONTROLLER
 // ============================================================
 function playPptVideo(pptId, pptTitle) {
-    activePlayingPptId = parseInt(pptId);
+    activePlayingPptId = normId(pptId);
     activePlayingPptTitle = pptTitle || 'Course Presentation';
     updateOfficerWatermark();
 
@@ -2070,7 +2072,7 @@ function playPptVideo(pptId, pptTitle) {
     if (topBar) topBar.style.display = 'flex';
 
     // Find the PPT object from loaded cache
-    const ppt = currentLoadedPpts.find(p => parseInt(p.id) === activePlayingPptId);
+    const ppt = currentLoadedPpts.find(p => normId(p.id) === activePlayingPptId);
     renderTheaterAttachmentBar(ppt);
 
     // Reveal the video player theater section
@@ -2901,7 +2903,7 @@ async function loadCoursePpts(courseId) {
                 <div style="padding: 1.5rem; text-align: center; color: #ef4444; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; font-size: 0.88rem;">
                     <div style="font-weight: 600; margin-bottom: 0.35rem;">Unable to load presentations</div>
                     <div style="color: var(--text-muted); font-size: 0.82rem; margin-bottom: 0.75rem;">${esc(data.message || 'Server error')}</div>
-                    <button class="btn-card" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="loadCoursePpts(${courseId})">Retry</button>
+                    <button class="btn-card" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="loadCoursePpts('${courseId}')">Retry</button>
                 </div>
             `;
         }
@@ -2913,7 +2915,7 @@ async function loadCoursePpts(courseId) {
             <div style="padding: 1.5rem; text-align: center; color: #ef4444; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 8px; font-size: 0.88rem;">
                 <div style="font-weight: 600; margin-bottom: 0.35rem;">Connection error</div>
                 <div style="color: var(--text-muted); font-size: 0.82rem; margin-bottom: 0.75rem;">Failed to connect to the LMS presentation repository.</div>
-                <button class="btn-card" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="loadCoursePpts(${courseId})">Retry</button>
+                <button class="btn-card" style="padding: 0.35rem 0.85rem; font-size: 0.8rem;" onclick="loadCoursePpts('${courseId}')">Retry</button>
             </div>
         `;
     } finally {
@@ -2974,8 +2976,8 @@ function renderTheaterAttachmentBar(ppt) {
 }
 
 async function viewActiveChapterFile(pptIdOverride = null) {
-    const targetId = pptIdOverride ? parseInt(pptIdOverride, 10) : parseInt(activePlayingPptId, 10);
-    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === targetId);
+    const targetId = pptIdOverride ? normId(pptIdOverride) : normId(activePlayingPptId);
+    const ppt = (currentLoadedPpts || []).find(p => normId(p.id) === targetId);
     if (!ppt || !ppt.original_filename || ppt.has_file === false) {
         showToast('No attached file available to view', 'warning');
         return;
@@ -3318,7 +3320,7 @@ function downloadActiveChapterFile(event) {
     if (currentUser && currentUser.role === 'student') {
         return;
     }
-    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === parseInt(activePlayingPptId, 10));
+    const ppt = (currentLoadedPpts || []).find(p => normId(p.id) === normId(activePlayingPptId));
     if (!ppt || !ppt.original_filename || ppt.has_file === false) {
         showToast('No attached file available to download', 'warning');
         return;
@@ -3351,7 +3353,7 @@ function updateClassroomDeleteButtonState() {
 }
 
 function toggleChapterCheckbox(pptId, checked) {
-    const idNum = parseInt(pptId, 10);
+    const idNum = normId(pptId);
     if (checked) {
         selectedChapterIds.add(idNum);
     } else {
@@ -3370,7 +3372,7 @@ function toggleAllChapterCheckboxes(checked) {
     const rowBoxes = document.querySelectorAll('.chapter-row-checkbox');
     rowBoxes.forEach(cb => {
         cb.checked = checked;
-        const idNum = parseInt(cb.value, 10);
+        const idNum = normId(cb.value);
         if (checked) {
             selectedChapterIds.add(idNum);
         } else {
@@ -3476,7 +3478,7 @@ function renderCoursePpts(ppts, canUpload) {
     if (!container) return;
 
     // Prune any stale IDs no longer in loaded chapters
-    const validIds = new Set(currentLoadedPpts.map(p => parseInt(p.id, 10)));
+    const validIds = new Set(currentLoadedPpts.map(p => normId(p.id)));
     Array.from(selectedChapterIds).forEach(id => {
         if (!validIds.has(id)) selectedChapterIds.delete(id);
     });
@@ -3537,7 +3539,7 @@ function renderCoursePpts(ppts, canUpload) {
 
     const titleSortIcon = classroomSortField === 'title' ? (classroomSortDir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
     const modSortIcon = classroomSortField === 'modified' ? (classroomSortDir === 'asc' ? '&#9650;' : '&#9660;') : '&#8645;';
-    const allPageChecked = canUpload && pageChapters.length > 0 && pageChapters.every(p => selectedChapterIds.has(parseInt(p.id, 10)));
+    const allPageChecked = canUpload && pageChapters.length > 0 && pageChapters.every(p => selectedChapterIds.has(normId(p.id)));
     const isStudentUser = !!(currentUser && currentUser.role === 'student');
 
     let html = `
@@ -3563,7 +3565,7 @@ function renderCoursePpts(ppts, canUpload) {
     `;
 
     pageChapters.forEach(p => {
-        const pId = parseInt(p.id, 10);
+        const pId = normId(p.id);
         const isPlayingThis = (activePlayingPptId === pId);
         const safeTitle = escJs(p.title);
         const chStatus = getChapterStatus(pId);
@@ -3575,12 +3577,12 @@ function renderCoursePpts(ppts, canUpload) {
             <tr class="${isPlayingThis ? 'active-playing-row' : ''}">
                 ${canUpload ? `
                 <td style="text-align: center;">
-                    <input type="checkbox" class="chapter-checkbox chapter-row-checkbox" value="${pId}" ${isChecked ? 'checked' : ''} onchange="toggleChapterCheckbox(${pId}, this.checked)" aria-label="Select chapter ${esc(p.title)}">
+                    <input type="checkbox" class="chapter-checkbox chapter-row-checkbox" value="${pId}" ${isChecked ? 'checked' : ''} onchange="toggleChapterCheckbox('${pId}', this.checked)" aria-label="Select chapter ${esc(p.title)}">
                 </td>
                 ` : ''}
                 <td style="text-align: left;">
                     <div style="display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;">
-                        <div class="ppt-title-link" onclick="playPptVideo(${pId}, '${safeTitle}')" title="Click to watch lecture video">
+                        <div class="ppt-title-link" onclick="playPptVideo('${pId}', '${safeTitle}')" title="Click to watch lecture video">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color: var(--amc-crimson); flex-shrink: 0;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
                             <span style="font-weight: 600; color: var(--text-main); font-size: 0.92rem;">${esc(p.title)}</span>
                         </div>
@@ -3588,7 +3590,7 @@ function renderCoursePpts(ppts, canUpload) {
                     </div>
                 </td>
                 <td style="text-align: left;">
-                    <select id="chapter-status-select-${pId}" class="chapter-status-select status-${chStatus}" onchange="changeChapterStatus(${pId}, this.value)">
+                    <select id="chapter-status-select-${pId}" class="chapter-status-select status-${chStatus}" onchange="changeChapterStatus('${pId}', this.value)">
                         <option value="not_started" ${chStatus === 'not_started' ? 'selected' : ''}>Not Started</option>
                         <option value="in_progress" ${chStatus === 'in_progress' ? 'selected' : ''}>In Progress</option>
                         <option value="complete" ${chStatus === 'complete' ? 'selected' : ''}>Complete</option>
@@ -3602,30 +3604,30 @@ function renderCoursePpts(ppts, canUpload) {
                 </td>
                 <td style="width: ${isStudentUser ? '70px' : '145px'}; white-space: nowrap; text-align: center;">
                     <div style="display: flex; align-items: center; justify-content: center; gap: 0.45rem;">
-                        <button type="button" class="btn-card btn-table-action" onclick="viewActiveChapterFile(${pId})" ${hasAttachedFile ? '' : 'disabled'} style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; ${hasAttachedFile ? '' : 'opacity: 0.4; cursor: not-allowed;'}" title="${hasAttachedFile ? 'View Attached File' : 'No attached file'}" aria-label="View Attached File">
+                        <button type="button" class="btn-card btn-table-action" onclick="viewActiveChapterFile('${pId}')" ${hasAttachedFile ? '' : 'disabled'} style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; ${hasAttachedFile ? '' : 'opacity: 0.4; cursor: not-allowed;'}" title="${hasAttachedFile ? 'View Attached File' : 'No attached file'}" aria-label="View Attached File">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         </button>
                         ${canUpload ? `
-                        <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal(${pId})" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit Chapter" aria-label="Edit Chapter">
+                        <button class="btn-card btn-table-action btn-edit-ppt" onclick="openEditPptModal('${pId}')" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit Chapter" aria-label="Edit Chapter">
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>
                         ` : ''}
                         ${!isStudentUser ? `
                         <div class="download-dropdown-wrap">
-                            <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${pId}" onclick="toggleDownloadDropdown(${pId}, event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
+                            <button class="btn-card btn-table-action btn-download-trigger" id="btn-download-${pId}" onclick="toggleDownloadDropdown('${pId}', event)" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Download Options" aria-label="Download Options" aria-haspopup="true">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                             </button>
                             <div id="download-dropdown-${pId}" class="download-dropdown-menu" style="display: none;">
                                 <div class="download-dropdown-header">Download Options</div>
-                                <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${pId}, 'video', event, ${p.has_media ? 'true' : 'false'})">
+                                <button type="button" class="download-dropdown-item ${p.has_media ? '' : 'item-disabled'}" onclick="downloadCourseAsset('${pId}', 'video', event, ${p.has_media ? 'true' : 'false'})">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
                                     <span>Download Video</span>
                                 </button>
-                                <button type="button" class="download-dropdown-item ${hasAttachedFile ? '' : 'item-disabled'}" onclick="downloadCourseAsset(${pId}, 'file', event, ${hasAttachedFile ? 'true' : 'false'})">
+                                <button type="button" class="download-dropdown-item ${hasAttachedFile ? '' : 'item-disabled'}" onclick="downloadCourseAsset('${pId}', 'file', event, ${hasAttachedFile ? 'true' : 'false'})">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><line x1="10" y1="9" x2="8" y2="9"></line></svg>
                                     <span>Download Files</span>
                                 </button>
-                                <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset(${pId}, 'all', event)">
+                                <button type="button" class="download-dropdown-item download-item-all" onclick="downloadCourseAsset('${pId}', 'all', event)">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                                     <span>Download All Attachments</span>
                                 </button>
@@ -3663,7 +3665,7 @@ function openAddPptModal() {
         return;
     }
 
-    const course = courses.find(c => parseInt(c.id) === activeCourseId);
+    const course = courses.find(c => normId(c.id) === activeCourseId);
     const courseNameEl = document.getElementById('modal-ppt-course-name');
     if (courseNameEl && course) {
         courseNameEl.textContent = `${course.shortname} — ${course.fullname}`;
@@ -3714,13 +3716,13 @@ function openAddPptModal() {
 window.openAddPptModal = openAddPptModal;
 
 function openEditPptModal(pptId) {
-    const ppt = (currentLoadedPpts || []).find(p => parseInt(p.id) === parseInt(pptId));
+    const ppt = (currentLoadedPpts || []).find(p => normId(p.id) === normId(pptId));
     if (!ppt) {
         showToast('Presentation record not found', 'error');
         return;
     }
-    const cId = parseInt(ppt.course_id) || activeCourseId;
-    const course = courses.find(c => parseInt(c.id) === cId);
+    const cId = normId(ppt.course_id) || activeCourseId;
+    const course = courses.find(c => normId(c.id) === cId);
     const courseNameEl = document.getElementById('modal-ppt-course-name');
     if (courseNameEl && course) {
         courseNameEl.textContent = `${course.shortname} — ${course.fullname}`;
@@ -4050,9 +4052,9 @@ async function submitAddPpt() {
         return;
     }
 
-    const pptId = parseInt(document.getElementById('ppt-form-id').value) || 0;
+    const pptId = normId(document.getElementById('ppt-form-id').value);
     const isUpdate = (pptId > 0);
-    const courseId = parseInt(document.getElementById('ppt-form-course-id').value);
+    const courseId = normId(document.getElementById('ppt-form-course-id').value);
     const title = document.getElementById('ppt-form-title').value.trim();
     const fileInput = document.getElementById('ppt-form-file');
     const mediaInput = document.getElementById('ppt-form-media-file');
@@ -4248,7 +4250,7 @@ function toggleDeleteChapterConfirmButton() {
 window.toggleDeleteChapterConfirmButton = toggleDeleteChapterConfirmButton;
 
 function showDeleteChaptersConfirmModal(ids, singleTitle = '') {
-    const cleanIds = ids.map(id => parseInt(id, 10)).filter(id => id > 0);
+    const cleanIds = ids.map(id => normId(id)).filter(id => Boolean(id));
     if (cleanIds.length === 0) return;
 
     document.getElementById('delete-ppt-id').value = cleanIds.length === 1 ? String(cleanIds[0]) : '';
@@ -4258,7 +4260,7 @@ function showDeleteChaptersConfirmModal(ids, singleTitle = '') {
     const msgEl = document.getElementById('delete-ppt-message');
     if (msgEl) {
         if (cleanIds.length === 1) {
-            const chapter = (currentLoadedPpts || []).find(p => parseInt(p.id, 10) === cleanIds[0]);
+            const chapter = (currentLoadedPpts || []).find(p => normId(p.id) === cleanIds[0]);
             const resolvedTitle = singleTitle || (chapter ? chapter.title : 'this chapter');
             msgEl.innerHTML = `Are you sure you want to permanently delete the chapter <strong id="delete-ppt-title-display" style="color: var(--gold-light); word-break: break-all;">"${esc(resolvedTitle)}"</strong> from this course?`;
         } else {
@@ -4290,7 +4292,7 @@ window.openDeleteSelectedChaptersModal = openDeleteSelectedChaptersModal;
 
 async function submitDeletePpt() {
     const idsRaw = (document.getElementById('delete-ppt-ids')?.value || '').trim();
-    const singleId = parseInt(document.getElementById('delete-ppt-id')?.value || '0', 10);
+    const singleId = normId(document.getElementById('delete-ppt-id')?.value);
     const idsToDelete = idsRaw
         ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 0)
         : (singleId > 0 ? [singleId] : []);
@@ -4586,7 +4588,7 @@ function updateUsersBulkButtonsState() {
 }
 
 function toggleUserCheckbox(userId, checked) {
-    const idNum = parseInt(userId, 10);
+    const idNum = normId(userId);
     if (checked) {
         selectedUserIds.add(idNum);
     } else {
@@ -4605,7 +4607,7 @@ function toggleAllUserCheckboxes(checked) {
     const rowBoxes = document.querySelectorAll('.user-row-checkbox:not(:disabled)');
     rowBoxes.forEach(cb => {
         cb.checked = checked;
-        const idNum = parseInt(cb.value, 10);
+        const idNum = normId(cb.value);
         if (checked) {
             selectedUserIds.add(idNum);
         } else {
@@ -4704,7 +4706,7 @@ function renderUsers(users) {
     tbody.innerHTML = '';
 
     // Prune stale selected user IDs no longer in allUsers
-    const validIds = new Set((allUsers || []).map(u => parseInt(u.id, 10)));
+    const validIds = new Set((allUsers || []).map(u => normId(u.id)));
     Array.from(selectedUserIds).forEach(id => {
         if (!validIds.has(id)) selectedUserIds.delete(id);
     });
@@ -4732,12 +4734,12 @@ function renderUsers(users) {
     const pageUsers = filteredUsers.slice(startIndex, endIndex);
 
     const eligiblePageUsers = pageUsers.filter(u => {
-        const isSelf = currentUser && parseInt(currentUser.id) === parseInt(u.id);
-        return !(isSelf || u.username === 'siteadmin' || parseInt(u.id) <= 2);
+        const isSelf = currentUser && normId(currentUser.id) === normId(u.id);
+        return !(isSelf || u.username === 'siteadmin' || u.username === 'siteadmin');
     });
     const selectAll = document.getElementById('users-select-all');
     if (selectAll) {
-        selectAll.checked = eligiblePageUsers.length > 0 && eligiblePageUsers.every(u => selectedUserIds.has(parseInt(u.id, 10)));
+        selectAll.checked = eligiblePageUsers.length > 0 && eligiblePageUsers.every(u => selectedUserIds.has(normId(u.id)));
     }
     updateUsersBulkButtonsState();
 
@@ -4772,8 +4774,8 @@ function renderUsers(users) {
             ? `<span class="badge-status-suspended"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444;"></span>Deactive</span>`
             : `<span class="badge-status-active"><span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#22c55e;"></span>Active</span>`;
 
-        const uId = parseInt(u.id, 10);
-        const isSelf = currentUser && parseInt(currentUser.id) === uId;
+        const uId = normId(u.id);
+        const isSelf = currentUser && normId(currentUser.id) === uId;
         const isProtected = isSelf || u.username === 'siteadmin' || uId <= 2;
         const isChecked = !isProtected && selectedUserIds.has(uId);
 
@@ -4785,7 +4787,7 @@ function renderUsers(users) {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td style="text-align: center;">
-                <input type="checkbox" class="chapter-checkbox user-row-checkbox" value="${uId}" ${isChecked ? 'checked' : ''} ${isProtected ? 'disabled title="Protected account"' : `onchange="toggleUserCheckbox(${uId}, this.checked)"`} aria-label="Select user ${esc(u.username)}">
+                <input type="checkbox" class="chapter-checkbox user-row-checkbox" value="${uId}" ${isChecked ? 'checked' : ''} ${isProtected ? 'disabled title="Protected account"' : `onchange="toggleUserCheckbox('${uId}', this.checked)"`} aria-label="Select user ${esc(u.username)}">
             </td>
             <td><code>${esc(u.username)}</code></td>
             <td style="font-weight: 600;">${esc(u.firstname)} ${esc(u.lastname)}</td>
@@ -4798,7 +4800,7 @@ function renderUsers(users) {
             <td>${statusTag}</td>
             <td>
                 <div style="display: flex; align-items: center; gap: 0.45rem;">
-                    <button type="button" class="btn-card btn-table-action btn-edit-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit" aria-label="Edit" onclick="openEditUserModal(${u.id})">
+                    <button type="button" class="btn-card btn-table-action btn-edit-user" data-id="${u.id}" style="width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center;" title="Edit" aria-label="Edit" onclick="openEditUserModal('${u.id}')">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>
                 </div>
@@ -4833,10 +4835,10 @@ function renderCoursesChecklist(selectedCourseIds = []) {
         return;
     }
 
-    const selectedNums = (selectedCourseIds || []).map(id => parseInt(id));
+    const selectedNums = (selectedCourseIds || []).map(id => normId(id));
 
     container.innerHTML = courses.map(c => {
-        const cid = parseInt(c.id);
+        const cid = normId(c.id);
         const isChecked = selectedNums.includes(cid) ? 'checked' : '';
         return `
             <label style="display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0; font-size: 0.88rem; cursor: pointer; color: var(--text-primary); border-bottom: 1px border-subtle;">
@@ -5400,7 +5402,7 @@ function setUserFieldInfoState(fieldKey, state, message) {
 }
 
 function validateUserFieldInfoButton(fieldKey) {
-    const editUserId = parseInt(document.getElementById('user-form-id')?.value || '0', 10) || 0;
+    const editUserId = normId(document.getElementById('user-form-id')?.value);
 
     if (fieldKey === 'password') {
         const val = document.getElementById('user-form-password')?.value || '';
@@ -5429,7 +5431,7 @@ function validateUserFieldInfoButton(fieldKey) {
         }
         const isSyntaxOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val);
         const isDup = (allUsers || []).some(u =>
-            parseInt(u.id, 10) !== editUserId &&
+            normId(u.id) !== editUserId &&
             String(u.email || '').trim().toLowerCase() === val
         );
         if (!isSyntaxOk) {
@@ -5450,7 +5452,7 @@ function validateUserFieldInfoButton(fieldKey) {
         }
         const isTenDigits = /^\d{10}$/.test(val);
         const isDup = (allUsers || []).some(u =>
-            parseInt(u.id, 10) !== editUserId &&
+            normId(u.id) !== editUserId &&
             formatMobileNumber(u.mobile || u.phone1 || u.phone2) === val
         );
         if (!isTenDigits) {
@@ -5528,7 +5530,7 @@ async function openCreateUserModal() {
 
 async function openEditUserModal(userId) {
     resetUserFormPasswordVisibility();
-    const user = allUsers.find(u => parseInt(u.id) === parseInt(userId));
+    const user = allUsers.find(u => normId(u.id) === normId(userId));
     if (!user) {
         showToast('User record not found', 'error');
         return;
@@ -5606,7 +5608,7 @@ function toggleDeleteUserConfirmBtn() {
 window.toggleDeleteUserConfirmBtn = toggleDeleteUserConfirmBtn;
 
 function showDeleteUsersConfirmModal(ids, singleUsername = '', singleFullName = '') {
-    const cleanIds = (ids || []).map(id => parseInt(id, 10)).filter(id => id > 2);
+    const cleanIds = (ids || []).map(id => normId(id)).filter(id => Boolean(id));
     if (cleanIds.length === 0) return;
 
     document.getElementById('delete-user-id').value = cleanIds.length === 1 ? String(cleanIds[0]) : '';
@@ -5616,7 +5618,7 @@ function showDeleteUsersConfirmModal(ids, singleUsername = '', singleFullName = 
     const msgEl = document.getElementById('delete-user-message');
     if (msgEl) {
         if (cleanIds.length === 1) {
-            const u = allUsers.find(x => parseInt(x.id, 10) === cleanIds[0]);
+            const u = allUsers.find(x => normId(x.id) === cleanIds[0]);
             const uname = singleUsername || (u ? u.username : 'user');
             const fName = singleFullName || (u ? `${u.firstname || ''} ${u.lastname || ''}`.trim() : '');
             const nameStr = fName ? `${fName} (${uname})` : uname;
@@ -5653,10 +5655,10 @@ async function submitDeleteUser() {
     }
 
     const idsRaw = (document.getElementById('delete-user-ids')?.value || '').trim();
-    const singleId = parseInt(document.getElementById('delete-user-id')?.value || '0', 10);
+    const singleId = normId(document.getElementById('delete-user-id')?.value);
     const idsToDelete = idsRaw
-        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 2)
-        : (singleId > 2 ? [singleId] : []);
+        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => Boolean(v))
+        : (singleId ? [singleId] : []);
 
     if (idsToDelete.length === 0) {
         showToast('Invalid user selection', 'error');
@@ -5673,7 +5675,7 @@ async function submitDeleteUser() {
         let res;
         const tokenMap = {};
         idsToDelete.forEach(id => {
-            const uObj = (allUsers || []).find(u => parseInt(u.id, 10) === id);
+            const uObj = (allUsers || []).find(u => normId(u.id) === id);
             if (uObj && uObj.delete_token) tokenMap[String(id)] = uObj.delete_token;
         });
         if (idsToDelete.length === 1) {
@@ -5787,7 +5789,7 @@ async function submitUserForm() {
             }
         } else {
             const updatePayload = { user_id: currentUserId, firstname, lastname, email, dob, doj, academic_year, phone, mobile: phone, suspended };
-            const originalUser = allUsers.find(u => parseInt(u.id) === parseInt(currentUserId));
+            const originalUser = allUsers.find(u => normId(u.id) === normId(currentUserId));
             const isPasswordUnchanged = (originalUser && originalUser.password && password === originalUser.password);
             if (password && password.trim().length > 0 && !isPasswordUnchanged) {
                 updatePayload.password = password;
@@ -5857,11 +5859,11 @@ async function submitAddCourse() {
     const fullname = document.getElementById('add-course-fullname').value.trim();
     const shortname = document.getElementById('add-course-shortname').value.trim();
     const categoryEl = document.getElementById('add-course-category');
-    const category_id = categoryEl ? parseInt(categoryEl.value || '0', 10) : 0;
+    const category_id = categoryEl ? normId(categoryEl.value) : '';
     const summary = document.getElementById('add-course-summary').value.trim();
     const visible = parseInt(document.getElementById('add-course-visible').value, 10);
     const adminEl = document.getElementById('add-course-admin');
-    const course_admin_id = adminEl ? parseInt(adminEl.value || '0', 10) : 0;
+    const course_admin_id = adminEl ? normId(adminEl.value) : '';
 
     if (!fullname || !shortname) {
         showToast('Course name and short name are required', 'error');
@@ -5898,7 +5900,7 @@ function openDeleteCourseModal(courseId, courseName) {
 }
 
 async function submitDeleteCourse() {
-    const courseId = parseInt(document.getElementById('delete-course-id').value);
+    const courseId = normId(document.getElementById('delete-course-id').value);
     if (!courseId) {
         showToast('Invalid course ID', 'error');
         return;
@@ -5955,9 +5957,9 @@ function populateCourseAdminDropdown() {
 async function openEditCourseModal(preselect) {
     let courseId = preselect;
     if (!courseId) {
-        courseId = (courses && courses.length > 0) ? parseInt(courses[0].id) : 0;
+        courseId = (courses && courses.length > 0) ? normId(courses[0].id) : '';
     }
-    const c = courses.find(item => parseInt(item.id) === parseInt(courseId));
+    const c = courses.find(item => normId(item.id) === normId(courseId));
     if (!c) {
         showToast('Course not found', 'error');
         return;
@@ -6000,23 +6002,23 @@ function handleDeleteFromEditModal() {
     if (currentUser && currentUser.role === 'courseadmin') {
         return;
     }
-    const courseId = parseInt(document.getElementById('edit-course-id').value);
-    const c = courses.find(item => parseInt(item.id) === courseId);
+    const courseId = normId(document.getElementById('edit-course-id').value);
+    const c = courses.find(item => normId(item.id) === courseId);
     const courseName = c ? c.fullname : 'this course';
     closeModal('modal-edit-course');
     openDeleteCourseModal(courseId, courseName);
 }
 
 async function submitEditCourse() {
-    const courseId = parseInt(document.getElementById('edit-course-id').value);
+    const courseId = normId(document.getElementById('edit-course-id').value);
     const fullname = document.getElementById('edit-course-fullname').value.trim();
     const shortname = document.getElementById('edit-course-shortname').value.trim();
     const categoryEl = document.getElementById('edit-course-category');
-    const category_id = categoryEl ? parseInt(categoryEl.value || '0', 10) : 0;
+    const category_id = categoryEl ? normId(categoryEl.value) : '';
     const summary = document.getElementById('edit-course-summary').value.trim();
     const visible = parseInt(document.getElementById('edit-course-visible').value);
     const adminSelect = document.getElementById('edit-course-admin');
-    const course_admin_id = adminSelect ? parseInt(adminSelect.value) : 0;
+    const course_admin_id = adminSelect ? normId(adminSelect.value) : 0;
 
     if (!fullname) {
         showToast('Course Full Name is required', 'error');
@@ -6069,7 +6071,7 @@ function openAddSectionModal() {
         const opt = document.createElement('option');
         opt.value = c.id;
         opt.textContent = c.shortname + ' - ' + c.fullname;
-        if (activeCourseId && parseInt(c.id) === activeCourseId) opt.selected = true;
+        if (activeCourseId && normId(c.id) === activeCourseId) opt.selected = true;
         select.appendChild(opt);
     });
 
@@ -6079,7 +6081,7 @@ function openAddSectionModal() {
 }
 
 async function submitAddSection() {
-    const courseId = parseInt(document.getElementById('section-course-select').value);
+    const courseId = normId(document.getElementById('section-course-select').value);
     const name = document.getElementById('section-name').value.trim();
     const summary = document.getElementById('section-summary').value.trim();
 
@@ -7056,8 +7058,8 @@ async function submitEditCurrentCommanderBio(e) {
 
     try {
         const payload = {
-            id: parseInt(document.getElementById('edit-curr-cmd-id').value) || 0,
-            db_id: parseInt(document.getElementById('edit-curr-cmd-db-id').value) || 0,
+            id: normId(document.getElementById('edit-curr-cmd-id').value),
+            db_id: normId(document.getElementById('edit-curr-cmd-db-id').value),
             type: document.getElementById('edit-curr-cmd-type').value || '',
             title: document.getElementById('edit-curr-cmd-name').value.trim(),
             sub_title: document.getElementById('edit-curr-cmd-role').value.trim(),

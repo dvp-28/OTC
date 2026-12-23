@@ -1043,5 +1043,48 @@ function check_wifi_network_integrity(mysqli $mysqli, string $clientIp): array {
     return $response;
 }
 
+function ek_id_cipher_key(): string {
+    static $key = null;
+    if ($key === null) {
+        $secret = getenv('WIFI_WATCHDOG_SECRET') ?: (getenv('REDIS_PASSWORD') ?: (getenv('DB_PASS') ?: 'ekalavya-id-secret-2026'));
+        $key = hash('sha256', 'ekalavya_id_enc_' . $secret, true);
+    }
+    return $key;
+}
+
+function encrypt_api_id(string $scope, int $id): string {
+    if ($id <= 0) return '';
+    $key = ek_id_cipher_key();
+    $plain = $scope . ':' . $id;
+    $iv = substr(hash_hmac('sha256', $plain, $key, true), 0, 16);
+    $cipher = openssl_encrypt($plain, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    $tag = substr(hash_hmac('sha256', $iv . $cipher, $key, true), 0, 12);
+    return 'ek_' . rtrim(strtr(base64_encode($iv . $tag . $cipher), '+/', '-_'), '=');
+}
+
+function decrypt_api_id(string $scope, $raw): int {
+    if (!is_string($raw) && !is_int($raw)) return 0;
+    $str = trim((string)$raw);
+    if ($str === '' || strpos($str, 'ek_') !== 0) {
+        return 0; // Reject raw sequential numeric IDs
+    }
+    $b64 = strtr(substr($str, 3), '-_', '+/');
+    $pad = strlen($b64) % 4;
+    if ($pad > 0) $b64 .= str_repeat('=', 4 - $pad);
+    $bin = base64_decode($b64, true);
+    if ($bin === false || strlen($bin) <= 28) return 0;
+    $iv = substr($bin, 0, 16);
+    $tag = substr($bin, 16, 12);
+    $cipher = substr($bin, 28);
+    $key = ek_id_cipher_key();
+    $expectedTag = substr(hash_hmac('sha256', $iv . $cipher, $key, true), 0, 12);
+    if (!hash_equals($expectedTag, $tag)) return 0;
+    $plain = openssl_decrypt($cipher, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
+    if ($plain === false) return 0;
+    $parts = explode(':', $plain, 2);
+    if (count($parts) !== 2 || $parts[0] !== $scope || !ctype_digit($parts[1])) return 0;
+    return (int)$parts[1];
+}
+
 
 
