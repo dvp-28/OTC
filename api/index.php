@@ -1733,10 +1733,9 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         if (isset($res['data']['courses']) && is_array($res['data']['courses'])) {
             foreach ($res['data']['courses'] as &$c) { if (is_array($c)) $c = $encCourse($c); }
         }
-    } elseif ($action === 'course-enrolled' && isset($res['data']) && is_array($res['data'])) {
-        if (isset($res['data']['course_id'])) $res['data']['course_id'] = encrypt_api_id('course', (int)$res['data']['course_id']);
-        if (isset($res['data']['enrolled']) && is_array($res['data']['enrolled'])) $res['data']['enrolled'] = $encUserList($res['data']['enrolled']);
-        if (isset($res['data']['available']) && is_array($res['data']['available'])) $res['data']['available'] = $encUserList($res['data']['available']);
+    } elseif ($action === 'course-enrolled') {
+        if (isset($res['data']) && is_array($res['data'])) $res['data'] = $encUserList($res['data']);
+        if (isset($res['available_students']) && is_array($res['available_students'])) $res['available_students'] = $encUserList($res['available_students']);
     } elseif (in_array($action, ['sections', 'section-add'], true) && isset($res['data']) && is_array($res['data'])) {
         if (isset($res['data']['id'])) $res['data']['id'] = encrypt_api_id('sec', (int)$res['data']['id']);
         else { foreach ($res['data'] as &$s) { if (is_array($s) && isset($s['id'])) $s['id'] = encrypt_api_id('sec', (int)$s['id']); } }
