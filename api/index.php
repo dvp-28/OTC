@@ -1743,6 +1743,11 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         $encPpt = static function(array $p): array {
             if (isset($p['id']) && is_numeric($p['id'])) $p['id'] = encrypt_api_id('ppt', (int)$p['id']);
             if (isset($p['course_id']) && is_numeric($p['course_id'])) $p['course_id'] = encrypt_api_id('course', (int)$p['course_id']);
+            foreach (['media_stream_url', 'stream_url', 'download_url'] as $uk) {
+                if (isset($p[$uk]) && is_string($p[$uk])) {
+                    $p[$uk] = preg_replace_callback('#^(/api/course-ppts/)(\d+)(/(?:stream|download|preview))#', fn($m) => $m[1] . encrypt_api_id('ppt', (int)$m[2]) . $m[3], $p[$uk]);
+                }
+            }
             return $p;
         };
         if (isset($res['data']['id'])) $res['data'] = $encPpt($res['data']);
