@@ -4294,7 +4294,7 @@ async function submitDeletePpt() {
     const idsRaw = (document.getElementById('delete-ppt-ids')?.value || '').trim();
     const singleId = normId(document.getElementById('delete-ppt-id')?.value);
     const idsToDelete = idsRaw
-        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 0)
+        ? idsRaw.split(',').map(v => normId(v.trim())).filter(Boolean)
         : (singleId ? [singleId] : []);
     if (idsToDelete.length === 0) return;
 
@@ -5657,7 +5657,7 @@ async function submitDeleteUser() {
     const idsRaw = (document.getElementById('delete-user-ids')?.value || '').trim();
     const singleId = normId(document.getElementById('delete-user-id')?.value);
     const idsToDelete = idsRaw
-        ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => Boolean(v))
+        ? idsRaw.split(',').map(v => normId(v.trim())).filter(Boolean)
         : (singleId ? [singleId] : []);
 
     if (idsToDelete.length === 0) {
