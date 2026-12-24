@@ -1594,7 +1594,7 @@ async function submitAddCourseStudent() {
     const submitBtn = document.getElementById('btn-submit-course-add-student');
     const selectedUserId = selectEl ? normId(selectEl.value) : '';
 
-    if ((!selectedUserId || isNaN(selectedUserId)) && !selectedCourseStudentFile) {
+    if (!selectedUserId && !selectedCourseStudentFile) {
         showToast('Please select a student or choose a CSV/Excel file', 'error');
         return;
     }
@@ -1613,7 +1613,7 @@ async function submitAddCourseStudent() {
     let hasFatalError = false;
 
     try {
-        if (selectedUserId > 0) {
+        if (selectedUserId) {
             const res = await fetch('/api/course-enrolled-add', {
                 method: 'POST',
                 headers: {
@@ -4053,7 +4053,7 @@ async function submitAddPpt() {
     }
 
     const pptId = normId(document.getElementById('ppt-form-id').value);
-    const isUpdate = (pptId > 0);
+    const isUpdate = Boolean(pptId);
     const courseId = normId(document.getElementById('ppt-form-course-id').value);
     const title = document.getElementById('ppt-form-title').value.trim();
     const fileInput = document.getElementById('ppt-form-file');
@@ -4295,7 +4295,7 @@ async function submitDeletePpt() {
     const singleId = normId(document.getElementById('delete-ppt-id')?.value);
     const idsToDelete = idsRaw
         ? idsRaw.split(',').map(v => parseInt(v, 10)).filter(v => v > 0)
-        : (singleId > 0 ? [singleId] : []);
+        : (singleId ? [singleId] : []);
     if (idsToDelete.length === 0) return;
 
     const chk = document.getElementById('delete-ppt-confirm-checkbox');
@@ -6270,7 +6270,7 @@ function renderCommandersTrack() {
             cardsHtml += `
                 <div class="commander-card" data-idx="${idx}" onclick="openCommanderLightbox(${idx})" title="View Portrait">
                     <div class="commander-img-frame">
-                        <img src="${esc(cmd.image_url)}" alt="${safeTitle}" loading="lazy" class="commander-portrait" onerror="this.src='previouscomd/1.jpg'">
+                        <img src="${esc(cmd.image_url)}" alt="${safeTitle}" loading="lazy" class="commander-portrait" onerror="this.onerror=null;this.style.opacity='0.2';">
                     </div>
                 </div>
             `;
@@ -6777,7 +6777,7 @@ function renderDeleteCommanderGrid() {
         html += `
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color, rgba(255,255,255,0.1)); border-radius: 8px; padding: 0.5rem; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.4rem;">
                 <div style="width: 100%; aspect-ratio: 3/4; overflow: hidden; border-radius: 6px; background: #000;">
-                    <img src="${esc(cmd.image_url)}" alt="${title}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='previouscomd/1.jpg'">
+                    <img src="${esc(cmd.image_url)}" alt="${title}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null;this.style.opacity='0.2';">
                 </div>
                 ${typeBadge}
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-main); line-height: 1.2; max-height: 2.4em; overflow: hidden; text-overflow: ellipsis; width: 100%;">
@@ -6904,7 +6904,7 @@ function renderCurrentCommandersTrack() {
         cardsHtml += `
             <div class="curr-cmd-executive-card" data-idx="${idx}" onclick="openCurrentCommanderDetails(${idx})" title="Click to view details & bio-data">
                 <div class="curr-cmd-photo-frame">
-                    <img src="${esc(cmd.image_url)}" alt="${safeTitle}" loading="lazy" class="curr-cmd-photo" onerror="this.src='previouscomd/sample_commander.jpg'">
+                    <img src="${esc(cmd.image_url)}" alt="${safeTitle}" loading="lazy" class="curr-cmd-photo" onerror="this.onerror=null;this.style.opacity='0.2';">
                     <div class="curr-cmd-hover-action">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line></svg>
                         <span>View Details & Bio</span>
@@ -7398,7 +7398,7 @@ function renderDeleteCurrentCommanderGrid() {
         html += `
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color, rgba(255,255,255,0.1)); border-radius: 8px; padding: 0.5rem; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 0.4rem;">
                 <div style="width: 100%; aspect-ratio: 3/4; overflow: hidden; border-radius: 6px; background: #000;">
-                    <img src="${esc(cmd.image_url)}" alt="${title}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.src='previouscomd/sample_commander.jpg'">
+                    <img src="${esc(cmd.image_url)}" alt="${title}" style="width: 100%; height: 100%; object-fit: cover;" onerror="this.onerror=null;this.style.opacity='0.2';">
                 </div>
                 ${typeBadge}
                 <div style="font-size: 0.72rem; font-weight: 700; color: var(--text-main); line-height: 1.2; max-height: 2.4em; overflow: hidden; text-overflow: ellipsis; width: 100%;">
