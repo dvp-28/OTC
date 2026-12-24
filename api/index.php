@@ -1695,14 +1695,19 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         return $c;
     };
 
-    if (in_array($action, ['login', 'session'], true) && isset($res['data']['user']) && is_array($res['data']['user'])) {
-        $u = &$res['data']['user'];
+    if (in_array($action, ['login', 'session'], true) && isset($res['data']) && is_array($res['data'])) {
+        $u = isset($res['data']['user']) && is_array($res['data']['user']) ? $res['data']['user'] : $res['data'];
         if (isset($u['id']) && is_numeric($u['id'])) $u['id'] = encrypt_api_id('user', (int)$u['id']);
         if (isset($u['assigned_courses']) && is_array($u['assigned_courses'])) $u['assigned_courses'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['assigned_courses']);
         if (isset($u['enrolled_courses']) && is_array($u['enrolled_courses'])) {
             foreach ($u['enrolled_courses'] as &$ec) {
                 if (is_array($ec)) $ec = $encCourse($ec);
             }
+        }
+        if (isset($res['data']['user']) && is_array($res['data']['user'])) {
+            $res['data']['user'] = $u;
+        } else {
+            $res['data'] = $u;
         }
     } elseif ($action === 'courses' && isset($res['data']) && is_array($res['data'])) {
         foreach ($res['data'] as &$c) { if (is_array($c)) $c = $encCourse($c); }
@@ -1759,6 +1764,9 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         if (isset($res['commanders']) && is_array($res['commanders'])) {
             foreach ($res['commanders'] as &$c) { if (is_array($c)) $c = $encCmd($c); }
         }
+        if (isset($res['commander']) && is_array($res['commander'])) {
+            $res['commander'] = $encCmd($res['commander']);
+        }
         if (isset($res['data']) && is_array($res['data'])) {
             if (isset($res['data']['id']) || isset($res['data']['db_id'])) $res['data'] = $encCmd($res['data']);
         }
@@ -1778,6 +1786,7 @@ try {
         // WI-FI GUARD: Status & Diagnostics
         // =====================================================================
         case 'wifi-status':
+            require_role(['instituteadmin']);
             $status = check_wifi_network_integrity($mysqli, $clientIp);
             echo json_encode([
                 'status' => 'success',

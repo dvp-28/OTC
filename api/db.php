@@ -184,12 +184,20 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
     }
     $enrolStmt->close();
 
-    // Ensure all enrolled courses are also in assigned_courses list
-    foreach ($enrolledCourses as $er) {
-        $cid = (int)$er['id'];
-        if (!in_array($cid, $assignedCourses, true)) {
-            $assignedCourses[] = $cid;
+    // Ensure all enrolled courses are also in assigned_courses list for students only;
+    // courseadmins only have edit-assigned courses in assigned_courses.
+    if ($role !== 'courseadmin') {
+        foreach ($enrolledCourses as $er) {
+            $cid = (int)$er['id'];
+            if (!in_array($cid, $assignedCourses, true)) {
+                $assignedCourses[] = $cid;
+            }
         }
+    }
+
+    // Strict RBAC + Session match: if role in DB changed from session role, invalidate session
+    if (!empty($cachedUser['role']) && $cachedUser['role'] !== $role) {
+        return null;
     }
 
     $updatedUser = [
