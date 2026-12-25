@@ -1672,6 +1672,11 @@ function ek_encrypt_response_ids(string $action, array $res): array {
             if (isset($u['id']) && is_numeric($u['id'])) $u['id'] = encrypt_api_id('user', (int)$u['id']);
             if (isset($u['course_ids']) && is_array($u['course_ids'])) $u['course_ids'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['course_ids']);
             if (isset($u['assigned_courses']) && is_array($u['assigned_courses'])) $u['assigned_courses'] = array_map(fn($v) => encrypt_api_id('course', (int)$v), $u['assigned_courses']);
+            if (isset($u['roles']) && is_array($u['roles'])) {
+                foreach ($u['roles'] as &$rl) {
+                    if (is_array($rl) && isset($rl['id'])) $rl['id'] = encrypt_api_id('role', (int)$rl['id']);
+                }
+            }
             if (isset($u['courses']) && is_array($u['courses'])) {
                 foreach ($u['courses'] as &$c) {
                     if (is_array($c) && isset($c['id'])) $c['id'] = encrypt_api_id('course', (int)$c['id']);
@@ -1752,6 +1757,9 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         };
         if (isset($res['data']['id'])) $res['data'] = $encPpt($res['data']);
         else { foreach ($res['data'] as &$p) { if (is_array($p)) $p = $encPpt($p); } }
+        if (isset($res['course']) && is_array($res['course'])) {
+            $res['course'] = $encCourse($res['course']);
+        }
     } elseif ($action === 'course-ppts-preview' && isset($res['data']['pdf_url'])) {
         $res['data']['pdf_url'] = preg_replace_callback('#^(/api/course-ppts/)(\d+)(/preview)#', fn($m) => $m[1] . encrypt_api_id('ppt', (int)$m[2]) . $m[3], $res['data']['pdf_url']);
     } elseif (in_array($action, ['commanders', 'commanders-upload', 'current-commanders', 'current-commanders-update', 'current-commanders-upload'], true)) {
@@ -1776,6 +1784,24 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         }
     } elseif ($action === 'roles' && isset($res['data']) && is_array($res['data'])) {
         foreach ($res['data'] as &$r) { if (is_array($r) && isset($r['id'])) $r['id'] = encrypt_api_id('role', (int)$r['id']); }
+    } elseif ($action === 'cohorts' && isset($res['data']) && is_array($res['data'])) {
+        foreach ($res['data'] as &$ch) { if (is_array($ch) && isset($ch['id'])) $ch['id'] = encrypt_api_id('cohort', (int)$ch['id']); }
+    } elseif (in_array($action, ['users-bulk-upload', 'users-bulk-create'], true) && isset($res['data']['created']) && is_array($res['data']['created'])) {
+        foreach ($res['data']['created'] as &$cr) {
+            if (is_array($cr) && isset($cr['id']) && is_numeric($cr['id'])) $cr['id'] = encrypt_api_id('user', (int)$cr['id']);
+        }
+    } elseif ($action === 'users-bulk-delete' && isset($res['data']['skipped']) && is_array($res['data']['skipped'])) {
+        $res['data']['skipped'] = array_map(fn($v) => is_numeric($v) ? encrypt_api_id('user', (int)$v) : $v, $res['data']['skipped']);
+    } elseif ($action === 'audit-logs' && isset($res['data']) && is_array($res['data'])) {
+        foreach ($res['data'] as &$al) {
+            if (!is_array($al)) continue;
+            if (isset($al['id']) && is_numeric($al['id'])) $al['id'] = encrypt_api_id('audit', (int)$al['id']);
+            if (isset($al['user_id']) && is_numeric($al['user_id']) && (int)$al['user_id'] > 0) $al['user_id'] = encrypt_api_id('user', (int)$al['user_id']);
+            if (isset($al['target_id']) && is_numeric($al['target_id']) && (int)$al['target_id'] > 0) {
+                $tScope = $al['target_type'] ?? 'ref';
+                $al['target_id'] = encrypt_api_id($tScope, (int)$al['target_id']);
+            }
+        }
     }
     return $res;
 }
