@@ -36,9 +36,14 @@ if (isset($_SESSION['ek_user'])) {
     $createdTime = $_SESSION['CREATED_TIME'] ?? $now;
 
     if (($now - $lastActivity) > 1800 || ($now - $createdTime) > 28800) {
+        $expiredUid = (int)($_SESSION['ek_user']['id'] ?? 0);
+        $expiredSid = session_id();
         $_SESSION = [];
         if (session_id()) {
             session_destroy();
+        }
+        if ($expiredUid > 0 && function_exists('clear_active_user_session_id')) {
+            clear_active_user_session_id(get_db_connection(), $expiredUid, $expiredSid);
         }
         $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
             || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https');
@@ -200,6 +205,16 @@ function refresh_and_validate_user(mysqli $mysqli, array $cachedUser): ?array {
         return null;
     }
 
+    // Single active session per user: verify this browser's session_id is the active one
+    $curSid = session_id();
+    if ($curSid !== '') {
+        $activeSid = get_active_user_session_id($mysqli, $userId);
+        if ($activeSid !== '' && !hash_equals($activeSid, $curSid)) {
+            return null;
+        }
+        set_active_user_session_id($mysqli, $userId, $curSid);
+    }
+
     $updatedUser = [
         'id'               => (int)$dbUser['id'],
         'username'         => $dbUser['username'],
@@ -316,6 +331,7 @@ function get_client_ip(): string {
 }
 
 function mark_user_password_changed(mysqli $mysqli, int $userId): void {
+    clear_active_user_session_id($mysqli, $userId);
     // Microsecond precision so a reset in the same second as a login still ends that session (VAPT #7)
     $now = sprintf('%.6F', microtime(true));
     $chk = $mysqli->prepare("SELECT id FROM mdl_user_preferences WHERE userid = ? AND name = 'ek_pwd_changed_at' LIMIT 1");
@@ -1092,6 +1108,98 @@ function decrypt_api_id(string $scope, $raw): int {
     $parts = explode(':', $plain, 2);
     if (count($parts) !== 2 || $parts[0] !== $scope || !ctype_digit($parts[1])) return 0;
     return (int)$parts[1];
+}
+
+function ensure_active_sessions_table(mysqli $mysqli): void {
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_ek_active_sessions (
+        userid BIGINT PRIMARY KEY,
+        session_id VARCHAR(128) NOT NULL,
+        expires_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+}
+
+function get_active_user_session_id(mysqli $mysqli, int $userId): string {
+    if ($userId <= 0) return '';
+    $redis = get_redis_connection();
+    if ($redis) {
+        try {
+            $sid = $redis->get('ek:active_session:' . $userId);
+            return is_string($sid) ? $sid : '';
+        } catch (Throwable $e) {
+            error_log('Redis active_session get error: ' . $e->getMessage());
+        }
+    }
+    ensure_active_sessions_table($mysqli);
+    $now = time();
+    $stmt = $mysqli->prepare("SELECT session_id FROM mdl_ek_active_sessions WHERE userid = ? AND expires_at > ? LIMIT 1");
+    if (!$stmt) return '';
+    $stmt->bind_param('ii', $userId, $now);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row ? (string)$row['session_id'] : '';
+}
+
+function set_active_user_session_id(mysqli $mysqli, int $userId, string $sessionId): void {
+    if ($userId <= 0 || $sessionId === '') return;
+    $ttl = 1800; // Matches 30-min idle session timeout
+    $redis = get_redis_connection();
+    if ($redis) {
+        try {
+            $redis->setex('ek:active_session:' . $userId, $ttl, $sessionId);
+            return;
+        } catch (Throwable $e) {
+            error_log('Redis active_session set error: ' . $e->getMessage());
+        }
+    }
+    ensure_active_sessions_table($mysqli);
+    $exp = time() + $ttl;
+    $stmt = $mysqli->prepare("INSERT INTO mdl_ek_active_sessions (userid, session_id, expires_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE session_id = VALUES(session_id), expires_at = VALUES(expires_at)");
+    if ($stmt) {
+        $stmt->bind_param('isi', $userId, $sessionId, $exp);
+        $stmt->execute();
+        $stmt->close();
+    }
+}
+
+function clear_active_user_session_id(mysqli $mysqli, int $userId, ?string $onlyIfSid = null): void {
+    if ($userId <= 0) return;
+    $redis = get_redis_connection();
+    if ($redis) {
+        try {
+            $key = 'ek:active_session:' . $userId;
+            if ($onlyIfSid !== null && $onlyIfSid !== '') {
+                $cur = $redis->get($key);
+                if (is_string($cur) && hash_equals($cur, $onlyIfSid)) {
+                    $redis->del($key);
+                }
+            } else {
+                $redis->del($key);
+            }
+            return;
+        } catch (Throwable $e) {
+            error_log('Redis active_session del error: ' . $e->getMessage());
+        }
+    }
+    ensure_active_sessions_table($mysqli);
+    if ($onlyIfSid !== null && $onlyIfSid !== '') {
+        $stmt = $mysqli->prepare("DELETE FROM mdl_ek_active_sessions WHERE userid = ? AND session_id = ?");
+        if ($stmt) {
+            $stmt->bind_param('is', $userId, $onlyIfSid);
+            $stmt->execute();
+            $stmt->close();
+        }
+    } else {
+        $stmt = $mysqli->prepare("DELETE FROM mdl_ek_active_sessions WHERE userid = ?");
+        if ($stmt) {
+            $stmt->bind_param('i', $userId);
+            $stmt->execute();
+            $stmt->close();
+        }
+    }
 }
 
 

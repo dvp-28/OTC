@@ -2124,10 +2124,24 @@ try {
             // Successful authentication: clear the IP's failure counter (SEC-A02)
             clear_login_failures($username, $clientIp);
 
+            // Enforce single active session per user across devices
+            $existingActiveSid = get_active_user_session_id($mysqli, (int)$user['id']);
+            $currentSid = session_id();
+            if ($existingActiveSid !== '' && $existingActiveSid !== $currentSid) {
+                http_response_code(409);
+                echo json_encode([
+                    'status' => 'error',
+                    'already_logged_in' => true,
+                    'message' => 'Alert: You are already logged in on another device. Please log out from there to log in here.'
+                ]);
+                break;
+            }
+
             // Prevent session fixation (SEC-A03)
             session_regenerate_id(true);
             $_SESSION['CREATED_TIME'] = microtime(true);
             $_SESSION['LAST_ACTIVITY'] = time();
+            set_active_user_session_id($mysqli, (int)$user['id'], session_id());
 
             // Issue anti-CSRF token (SEC-C01)
             if (empty($_SESSION['csrf_token'])) {
@@ -2349,7 +2363,9 @@ try {
         // =====================================================================
         case 'logout':
             $currentUser = get_current_user_session();
+            $logoutSid = session_id();
             if ($currentUser) {
+                clear_active_user_session_id($mysqli, (int)($currentUser['id'] ?? 0), $logoutSid);
                 log_audit_event($mysqli, 'AUTH_LOGOUT', 'user', (string)($currentUser['id'] ?? 0), ['username' => $currentUser['username'] ?? ''], 'SUCCESS', $currentUser);
             }
             $_SESSION = [];
