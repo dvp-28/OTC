@@ -7,8 +7,7 @@
   <title>Portal | Dronacharya LMS - Officers Training College</title>
   <meta name="description"
     content="Dronacharya LMS Officer Portal - Role-based access to courses, classroom, and administration.">
-  <link rel="stylesheet" href="css/style.css?v=20261224_v111">
-  <link rel="stylesheet" href="css/wifi-guard.css?v=20261224_v111">
+  <link rel="stylesheet" href="css/style.css?v=20261228_v115">
   <style>
     /* Bulk Upload Modal High-Contrast Light Theme Direct Rules */
     [data-theme="light"] .bulk-format-box,
@@ -3759,17 +3758,6 @@
               </svg>
               <span>Academic Year</span>
             </button>
-            <button class="menu-item menu-admin-only" id="menu-item-wifi-security"
-              onclick="openWifiSecurityModal(); closeSettingsMenu();" style="display:none;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                stroke-linecap="round" stroke-linejoin="round">
-                <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
-                <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
-                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
-                <line x1="12" y1="20" x2="12.01" y2="20"></line>
-              </svg>
-              <span>Wi-Fi Air-Gap Security</span>
-            </button>
           </div>
 
           <div class="menu-divider" id="menu-divider-setup"></div>
@@ -4260,6 +4248,60 @@
             </span>
           </div>
         </div>
+      </div>
+
+      <!-- Home Section Divider: Organization Tree -->
+      <div class="home-section-divider">
+        <span class="home-section-divider-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="2" width="6" height="5" rx="1"></rect>
+            <rect x="2" y="17" width="6" height="5" rx="1"></rect>
+            <rect x="9" y="17" width="6" height="5" rx="1"></rect>
+            <rect x="16" y="17" width="6" height="5" rx="1"></rect>
+            <path d="M12 7v5M5 17v-5h14v5"></path>
+          </svg>
+          Command &amp; Wing Hierarchy • Organization Structure
+        </span>
+        <div class="home-section-divider-line"></div>
+      </div>
+
+      <!-- OTC Organization Tree Card (Mirrors History Card with Corner Tree Trigger) -->
+      <div class="otc-history-card" id="otc-org-tree-card">
+        <div class="otc-history-header">
+          <div class="otc-history-title-group">
+            <img src="college-crest.png" alt="Officers Training College Crest" class="otc-history-crest">
+            <div>
+              <h2 class="otc-history-heading">
+                Officers Training College — Organization Tree
+              </h2>
+              <p class="otc-history-subtitle">Officers Training College, AMC Centre and College, Lucknow • Command,
+                Training &amp; Administration Structure</p>
+            </div>
+          </div>
+          <button type="button" class="btn-slider-ctrl btn-slider-manage" id="btn-open-org-tree"
+            onclick="openOrgTreeModal()" title="View Organization Tree" aria-label="View Organization Tree"
+            style="display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.45rem 0.85rem; flex-shrink: 0;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="5" rx="1"></rect>
+              <rect x="2" y="17" width="6" height="5" rx="1"></rect>
+              <rect x="9" y="17" width="6" height="5" rx="1"></rect>
+              <rect x="16" y="17" width="6" height="5" rx="1"></rect>
+              <path d="M12 7v5M5 17v-5h14v5"></path>
+            </svg>
+          </button>
+        </div>
+
+        <p class="otc-history-body">
+          The Officers Training College operates under the command of the Commandant &amp; Chief Instructor (COMDT &amp;
+          CI), assisted by the Deputy Commandant &amp; Senior Instructor (DY COMDT &amp; SI). The institution is
+          structured into two primary functional branches: the Training Branch (TRG), coordinated by the Directing Staff
+          Coordinator (DS CORD) across seven specialized wings — Senior Training Wing, Junior Command Wing, Basic
+          Training Wing, MNS Training Wing, IT Wing, Junior Leaders Wing, and Health Training Wing — and the
+          Administration Branch (ADM), managed by the Adjutant (ADJT) for institutional logistics and personnel
+          coordination. Click the organization tree icon in the top-right corner to inspect the full command hierarchy.
+        </p>
       </div>
     </section>
 
@@ -6564,6 +6606,29 @@
     </div>
   </div>
 
+  <!-- MODAL: Organization Tree -->
+  <div class="modal-overlay" id="modal-org-tree" onclick="if(event.target===this) closeModal('modal-org-tree')">
+    <div class="modal-box" style="max-width: 1380px; width: 96vw; max-height: 92vh; display: flex; flex-direction: column; padding: 0; overflow: hidden;">
+      <div class="modal-header" style="padding: 0.9rem 1.4rem; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between; margin-bottom: 0;">
+        <div style="display: flex; align-items: center; gap: 0.65rem;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color: var(--gold-light, #d4af37);">
+            <rect x="9" y="2" width="6" height="5" rx="1"></rect>
+            <rect x="2" y="17" width="6" height="5" rx="1"></rect>
+            <rect x="9" y="17" width="6" height="5" rx="1"></rect>
+            <rect x="16" y="17" width="6" height="5" rx="1"></rect>
+            <path d="M12 7v5M5 17v-5h14v5"></path>
+          </svg>
+          <h3 class="modal-title" style="margin: 0;">Officers Training College — Organization Tree</h3>
+        </div>
+        <button type="button" class="modal-close" onclick="closeModal('modal-org-tree')" aria-label="Close" style="background: rgba(128,128,128,0.15); border: 1px solid var(--border-subtle); color: var(--text-main); width: 32px; height: 32px; border-radius: 8px; font-size: 1.25rem; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;">&times;</button>
+      </div>
+      <input type="file" id="org-tree-file-input" accept="image/jpeg,image/png,image/webp" style="display: none;" onchange="handleOrgTreeImageSelected(this)">
+      <div id="org-tree-canvas-wrap" style="overflow: auto; padding: 1.5rem 1.75rem; background: repeating-linear-gradient(0deg, rgba(180,150,95,0.08) 0px, rgba(180,150,95,0.08) 2px, transparent 2px, transparent 6px), repeating-linear-gradient(90deg, rgba(180,150,95,0.08) 0px, rgba(180,150,95,0.08) 2px, transparent 2px, transparent 6px), #efe1c1; flex: 1;">
+        <div id="org-tree-container" style="width: max-content; min-width: 1260px; margin: 0 auto; font-family: system-ui, -apple-system, sans-serif;"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Custom DOB Calendar Popover -->
   <div id="dob-calendar-popover" class="dob-calendar-popover" style="display: none;" role="dialog"
     aria-label="Choose Date of Birth"></div>
@@ -6578,9 +6643,8 @@
     <div>DRONACHARYA LMS • OFFICERS TRAINING COLLEGE, AMC CENTRE AND COLLEGE, LUCKNOW</div>
   </footer>
 
-  <script src="js/wifi-guard.js?v=20261224_v111"></script>
-  <script src="js/portal.js?v=20261224_v111"></script>
-  <script src="js/portal-bulk.js?v=20261224_v111"></script>
+  <script src="js/portal.js?v=20261228_v115"></script>
+  <script src="js/portal-bulk.js?v=20261228_v115"></script>
 </body>
 
 </html>

@@ -1004,6 +1004,23 @@ function record_wifi_host_heartbeat(mysqli $mysqli, array $hostData, bool $trigg
 
 // Check Wi-Fi Network Integrity for client and server
 function check_wifi_network_integrity(mysqli $mysqli, string $clientIp): array {
+    return [
+        'allowed' => true,
+        'is_enabled' => false,
+        'is_locked' => false,
+        'client_ip' => $clientIp,
+        'authorized_ssid' => '',
+        'authorized_subnet' => '',
+        'authorized_gateway' => '',
+        'current_ssid' => '',
+        'current_gateway' => '',
+        'host_connected' => true,
+        'last_heartbeat' => time(),
+        'violation' => null
+    ];
+}
+
+function check_wifi_network_integrity_disabled_legacy(mysqli $mysqli, string $clientIp): array {
     $config = get_wifi_guard_config($mysqli);
 
     $response = [

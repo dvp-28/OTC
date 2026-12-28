@@ -1514,6 +1514,14 @@ if (preg_match('#^/api/users/([A-Za-z0-9_-]+)/courses/assign$#', $path, $pm)) {
     $action = 'current-commanders-image';
 } elseif (preg_match('#^/api/current-commanders/upload$#', $path, $pm)) {
     $action = 'current-commanders-upload';
+} elseif (preg_match('#^/api/org-tree/upload$#', $path, $pm)) {
+    $action = 'org-tree-upload';
+} elseif (preg_match('#^/api/org-tree/image$#', $path, $pm)) {
+    $action = 'org-tree-image';
+} elseif (preg_match('#^/api/org-tree/delete$#', $path, $pm)) {
+    $action = 'org-tree-delete';
+} elseif (preg_match('#^/api/org-tree$#', $path, $pm)) {
+    $action = 'org-tree';
 } elseif (preg_match('#^/api/current-commanders$#', $path, $pm)) {
     $action = 'current-commanders';
 } elseif (preg_match('#^/api/current-commanders/([A-Za-z0-9_-]+)/delete$#', $path, $pm)) {
@@ -1540,7 +1548,7 @@ if ($isMutating) {
 }
 
 // 2. Enforce Content-Type and parse request payload (SEC-C03)
-$isUploadRoute = in_array($action, ['course-ppts-upload', 'course-ppts-update', 'commanders-upload', 'current-commanders-upload', 'users-bulk-upload', 'users-bulk-preview', 'course-enrolled-bulk'], true);
+$isUploadRoute = in_array($action, ['course-ppts-upload', 'course-ppts-update', 'commanders-upload', 'current-commanders-upload', 'org-tree-upload', 'users-bulk-upload', 'users-bulk-preview', 'course-enrolled-bulk'], true);
 $rawInput = file_get_contents('php://input');
 $body = [];
 
@@ -1586,23 +1594,8 @@ if ($urlUserId !== null && !isset($body['user_id'])) {
 // 3. Enforce Anti-CSRF token verification on state-changing endpoints (SEC-C01)
 require_csrf_token($action);
 
-// 4. Enforce Air-Gapped Wi-Fi Guard Gate
+// Resolve client IP for audit logging and login rate-limiting (Wi-Fi Air-Gap Guard removed)
 $clientIp = get_client_ip();
-$wifiCheck = check_wifi_network_integrity($mysqli, $clientIp);
-$wifiBypassActions = ['wifi-status', 'wifi-heartbeat', 'wifi-sync', 'wifi-lock-config'];
-
-if (!$wifiCheck['allowed'] && !in_array($action, $wifiBypassActions, true)) {
-    http_response_code(403);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode([
-        'status' => 'locked',
-        'allowed' => false,
-        'code' => 'WIFI_LOCKDOWN',
-        'message' => 'Air-gapped Wi-Fi lockdown active: ' . ($wifiCheck['violation'] ?? 'Access restricted to authorized network.'),
-        'data' => $wifiCheck
-    ]);
-    exit;
-}
 
 function ek_decrypt_request_ids(string $action, array &$body): void {
     $idScopeByAction = [
@@ -7752,6 +7745,198 @@ try {
             echo json_encode(['status' => 'error', 'message' => 'Commander record not found']);
             break;
 
+        case 'org-tree':
+            $currentUser = require_auth();
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $images = [];
+            $res = $mysqli->query("SELECT node_key FROM mdl_otc_org_tree_images");
+            if ($res) {
+                while ($r = $res->fetch_assoc()) {
+                    $nk = $r['node_key'];
+                    $sig = hash_hmac('sha256', 'org_tree:' . $nk, get_resource_hmac_secret());
+                    $images[$nk] = '/api/org-tree/image?key=' . rawurlencode($nk) . '&sig=' . $sig . '&_t=' . time();
+                }
+                $res->free();
+            }
+            echo json_encode(['status' => 'success', 'images' => $images]);
+            break;
+
+        case 'org-tree-upload':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($_POST['node_key'] ?? ''));
+            if ($nodeKey === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
+                break;
+            }
+            if (empty($_FILES['image']) || !is_array($_FILES['image']) || $_FILES['image']['error'] !== UPLOAD_ERR_OK) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid image file is required']);
+                break;
+            }
+            $imgFile = $_FILES['image'];
+            if ($imgFile['size'] > 15 * 1024 * 1024) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Image exceeds 15MB limit']);
+                break;
+            }
+            $ext = strtolower(pathinfo((string)$imgFile['name'], PATHINFO_EXTENSION));
+            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Unsupported format. Use JPG, PNG, or WEBP.']);
+                break;
+            }
+            $imageInfo = @getimagesize($imgFile['tmp_name']);
+            if (!$imageInfo || !in_array($imageInfo['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Invalid image content']);
+                break;
+            }
+            $srcImage = null;
+            if ($ext === 'jpg' || $ext === 'jpeg') $srcImage = @imagecreatefromjpeg($imgFile['tmp_name']);
+            elseif ($ext === 'png') $srcImage = @imagecreatefrompng($imgFile['tmp_name']);
+            elseif ($ext === 'webp') $srcImage = @imagecreatefromwebp($imgFile['tmp_name']);
+            if (!$srcImage) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to process image']);
+                break;
+            }
+            $storageDir = '/var/www/moodledata/org_tree';
+            if (!is_dir($storageDir)) @mkdir($storageDir, 0775, true);
+            $uniqueFilename = 'org_' . $nodeKey . '_' . time() . '_' . bin2hex(random_bytes(5)) . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+            $destPath = $storageDir . '/' . $uniqueFilename;
+            $saved = false;
+            $mimeType = 'image/jpeg';
+            if ($ext === 'jpg' || $ext === 'jpeg') {
+                $saved = imagejpeg($srcImage, $destPath, 90);
+            } elseif ($ext === 'png') {
+                imagealphablending($srcImage, false);
+                imagesavealpha($srcImage, true);
+                $saved = imagepng($srcImage, $destPath, 8);
+                $mimeType = 'image/png';
+            } elseif ($ext === 'webp') {
+                $saved = imagewebp($srcImage, $destPath, 90);
+                $mimeType = 'image/webp';
+            }
+            imagedestroy($srcImage);
+            if (!$saved || !is_file($destPath)) {
+                http_response_code(500);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to save image']);
+                break;
+            }
+            @chmod($destPath, 0640);
+
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $oldQ = $mysqli->prepare("SELECT filename FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            if ($oldQ) {
+                $oldQ->bind_param('s', $nodeKey);
+                $oldQ->execute();
+                if ($oldRow = $oldQ->get_result()->fetch_assoc()) {
+                    $oldPath = $storageDir . '/' . basename($oldRow['filename']);
+                    if (is_file($oldPath)) @unlink($oldPath);
+                }
+                $oldQ->close();
+            }
+
+            $uid = (int)$currentUser['id'];
+            $ins = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_images (node_key, filename, mime_type, uploaded_by, timecreated) VALUES (?, ?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE filename = VALUES(filename), mime_type = VALUES(mime_type), uploaded_by = VALUES(uploaded_by), timecreated = VALUES(timecreated)");
+            $ins->bind_param('sssi', $nodeKey, $uniqueFilename, $mimeType, $uid);
+            $ins->execute();
+            $ins->close();
+
+            $sig = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
+            echo json_encode([
+                'status' => 'success',
+                'message' => 'Organization tree image uploaded',
+                'image_url' => '/api/org-tree/image?key=' . rawurlencode($nodeKey) . '&sig=' . $sig . '&_t=' . time()
+            ]);
+            break;
+
+        case 'org-tree-image':
+            $currentUser = require_auth();
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($_GET['key'] ?? ''));
+            $sig = (string)($_GET['sig'] ?? '');
+            $expected = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
+            if ($nodeKey === '' || !hash_equals($expected, $sig)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Valid signed image request required']);
+                break;
+            }
+            $stmt = $mysqli->prepare("SELECT filename, mime_type FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            $stmt->bind_param('s', $nodeKey);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Image not found']);
+                break;
+            }
+            $storageDir = realpath('/var/www/moodledata/org_tree');
+            $realPath = $storageDir ? realpath($storageDir . '/' . basename($row['filename'])) : false;
+            if (!$realPath || !$storageDir || !str_starts_with($realPath, $storageDir) || !is_file($realPath)) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Image file missing']);
+                break;
+            }
+            while (ob_get_level()) { ob_end_clean(); }
+            header('Content-Type: ' . ($row['mime_type'] ?: 'image/jpeg'), true);
+            header('Content-Length: ' . filesize($realPath));
+            header('Cache-Control: private, max-age=86400');
+            header('X-Content-Type-Options: nosniff');
+            readfile($realPath);
+            exit;
+
+        case 'org-tree-delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($body['node_key'] ?? ''));
+            if ($nodeKey === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
+                break;
+            }
+            $storageDir = realpath('/var/www/moodledata/org_tree');
+            $stmt = $mysqli->prepare("SELECT filename FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            if ($stmt) {
+                $stmt->bind_param('s', $nodeKey);
+                $stmt->execute();
+                if ($row = $stmt->get_result()->fetch_assoc()) {
+                    $filePath = $storageDir ? ($storageDir . '/' . basename($row['filename'])) : '';
+                    if ($filePath && is_file($filePath)) @unlink($filePath);
+                }
+                $stmt->close();
+            }
+            $del = $mysqli->prepare("DELETE FROM mdl_otc_org_tree_images WHERE node_key = ?");
+            $del->bind_param('s', $nodeKey);
+            $del->execute();
+            $del->close();
+            echo json_encode(['status' => 'success', 'message' => 'Organization tree image removed']);
+            break;
+
         // =====================================================================
         // CURRENT COMMANDERS: Get list, upload new portrait, stream image, delete
         // =====================================================================
@@ -8233,6 +8418,198 @@ try {
 
             http_response_code(404);
             echo json_encode(['status' => 'error', 'message' => 'Commander record not found']);
+            break;
+
+        case 'org-tree':
+            $currentUser = require_auth();
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $images = [];
+            $res = $mysqli->query("SELECT node_key FROM mdl_otc_org_tree_images");
+            if ($res) {
+                while ($r = $res->fetch_assoc()) {
+                    $nk = $r['node_key'];
+                    $sig = hash_hmac('sha256', 'org_tree:' . $nk, get_resource_hmac_secret());
+                    $images[$nk] = '/api/org-tree/image?key=' . rawurlencode($nk) . '&sig=' . $sig . '&_t=' . time();
+                }
+                $res->free();
+            }
+            echo json_encode(['status' => 'success', 'images' => $images]);
+            break;
+
+        case 'org-tree-upload':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($_POST['node_key'] ?? ''));
+            if ($nodeKey === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
+                break;
+            }
+            if (empty($_FILES['image']) || !is_array($_FILES['image']) || $_FILES['image']['error'] !== UPLOAD_ERR_OK) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid image file is required']);
+                break;
+            }
+            $imgFile = $_FILES['image'];
+            if ($imgFile['size'] > 15 * 1024 * 1024) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Image exceeds 15MB limit']);
+                break;
+            }
+            $ext = strtolower(pathinfo((string)$imgFile['name'], PATHINFO_EXTENSION));
+            if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Unsupported format. Use JPG, PNG, or WEBP.']);
+                break;
+            }
+            $imageInfo = @getimagesize($imgFile['tmp_name']);
+            if (!$imageInfo || !in_array($imageInfo['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Invalid image content']);
+                break;
+            }
+            $srcImage = null;
+            if ($ext === 'jpg' || $ext === 'jpeg') $srcImage = @imagecreatefromjpeg($imgFile['tmp_name']);
+            elseif ($ext === 'png') $srcImage = @imagecreatefrompng($imgFile['tmp_name']);
+            elseif ($ext === 'webp') $srcImage = @imagecreatefromwebp($imgFile['tmp_name']);
+            if (!$srcImage) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to process image']);
+                break;
+            }
+            $storageDir = '/var/www/moodledata/org_tree';
+            if (!is_dir($storageDir)) @mkdir($storageDir, 0775, true);
+            $uniqueFilename = 'org_' . $nodeKey . '_' . time() . '_' . bin2hex(random_bytes(5)) . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+            $destPath = $storageDir . '/' . $uniqueFilename;
+            $saved = false;
+            $mimeType = 'image/jpeg';
+            if ($ext === 'jpg' || $ext === 'jpeg') {
+                $saved = imagejpeg($srcImage, $destPath, 90);
+            } elseif ($ext === 'png') {
+                imagealphablending($srcImage, false);
+                imagesavealpha($srcImage, true);
+                $saved = imagepng($srcImage, $destPath, 8);
+                $mimeType = 'image/png';
+            } elseif ($ext === 'webp') {
+                $saved = imagewebp($srcImage, $destPath, 90);
+                $mimeType = 'image/webp';
+            }
+            imagedestroy($srcImage);
+            if (!$saved || !is_file($destPath)) {
+                http_response_code(500);
+                echo json_encode(['status' => 'error', 'message' => 'Failed to save image']);
+                break;
+            }
+            @chmod($destPath, 0640);
+
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $oldQ = $mysqli->prepare("SELECT filename FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            if ($oldQ) {
+                $oldQ->bind_param('s', $nodeKey);
+                $oldQ->execute();
+                if ($oldRow = $oldQ->get_result()->fetch_assoc()) {
+                    $oldPath = $storageDir . '/' . basename($oldRow['filename']);
+                    if (is_file($oldPath)) @unlink($oldPath);
+                }
+                $oldQ->close();
+            }
+
+            $uid = (int)$currentUser['id'];
+            $ins = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_images (node_key, filename, mime_type, uploaded_by, timecreated) VALUES (?, ?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE filename = VALUES(filename), mime_type = VALUES(mime_type), uploaded_by = VALUES(uploaded_by), timecreated = VALUES(timecreated)");
+            $ins->bind_param('sssi', $nodeKey, $uniqueFilename, $mimeType, $uid);
+            $ins->execute();
+            $ins->close();
+
+            $sig = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
+            echo json_encode([
+                'status' => 'success',
+                'message' => 'Organization tree image uploaded',
+                'image_url' => '/api/org-tree/image?key=' . rawurlencode($nodeKey) . '&sig=' . $sig . '&_t=' . time()
+            ]);
+            break;
+
+        case 'org-tree-image':
+            $currentUser = require_auth();
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($_GET['key'] ?? ''));
+            $sig = (string)($_GET['sig'] ?? '');
+            $expected = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
+            if ($nodeKey === '' || !hash_equals($expected, $sig)) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Valid signed image request required']);
+                break;
+            }
+            $stmt = $mysqli->prepare("SELECT filename, mime_type FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            $stmt->bind_param('s', $nodeKey);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Image not found']);
+                break;
+            }
+            $storageDir = realpath('/var/www/moodledata/org_tree');
+            $realPath = $storageDir ? realpath($storageDir . '/' . basename($row['filename'])) : false;
+            if (!$realPath || !$storageDir || !str_starts_with($realPath, $storageDir) || !is_file($realPath)) {
+                http_response_code(404);
+                echo json_encode(['status' => 'error', 'message' => 'Image file missing']);
+                break;
+            }
+            while (ob_get_level()) { ob_end_clean(); }
+            header('Content-Type: ' . ($row['mime_type'] ?: 'image/jpeg'), true);
+            header('Content-Length: ' . filesize($realPath));
+            header('Cache-Control: private, max-age=86400');
+            header('X-Content-Type-Options: nosniff');
+            readfile($realPath);
+            exit;
+
+        case 'org-tree-delete':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST or DELETE required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $nodeKey = preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($body['node_key'] ?? ''));
+            if ($nodeKey === '') {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
+                break;
+            }
+            $storageDir = realpath('/var/www/moodledata/org_tree');
+            $stmt = $mysqli->prepare("SELECT filename FROM mdl_otc_org_tree_images WHERE node_key = ? LIMIT 1");
+            if ($stmt) {
+                $stmt->bind_param('s', $nodeKey);
+                $stmt->execute();
+                if ($row = $stmt->get_result()->fetch_assoc()) {
+                    $filePath = $storageDir ? ($storageDir . '/' . basename($row['filename'])) : '';
+                    if ($filePath && is_file($filePath)) @unlink($filePath);
+                }
+                $stmt->close();
+            }
+            $del = $mysqli->prepare("DELETE FROM mdl_otc_org_tree_images WHERE node_key = ?");
+            $del->bind_param('s', $nodeKey);
+            $del->execute();
+            $del->close();
+            echo json_encode(['status' => 'success', 'message' => 'Organization tree image removed']);
             break;
 
         default:
