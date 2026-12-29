@@ -4359,6 +4359,7 @@ const usersPageSize = 20;
 let usersFilterRoles = new Set();
 let usersFilterStatuses = new Set();
 let usersFilterAcademicYears = new Set();
+let usersSearchUsername = '';
 let usersSortField = null; // 'username' | 'name' | 'dob' | null
 let usersSortDir = 'asc';
 const selectedUserIds = new Set();
@@ -4459,12 +4460,65 @@ function applyUsersFilter(shouldClose = true) {
 
     const rmBtn = document.getElementById('btn-remove-users-filters');
     if (rmBtn) {
-        const hasFilter = (usersFilterRoles.size > 0 || usersFilterStatuses.size > 0 || usersFilterAcademicYears.size > 0);
+        const hasFilter = (usersFilterRoles.size > 0 || usersFilterStatuses.size > 0 || usersFilterAcademicYears.size > 0 || usersSearchUsername.length > 0);
         rmBtn.style.display = hasFilter ? 'inline-block' : 'none';
     }
     renderUsers(allUsers);
 }
 window.applyUsersFilter = applyUsersFilter;
+
+function toggleUsersSearchBox() {
+    const wrap = document.getElementById('users-username-search-wrap');
+    const input = document.getElementById('users-username-search-input');
+    if (!wrap) return;
+    const isHidden = wrap.style.display === 'none' || !wrap.style.display;
+    if (isHidden) {
+        wrap.style.display = 'inline-flex';
+        if (input) setTimeout(() => input.focus(), 10);
+    } else if (!usersSearchUsername) {
+        wrap.style.display = 'none';
+    } else if (input) {
+        input.focus();
+    }
+}
+window.toggleUsersSearchBox = toggleUsersSearchBox;
+
+function onUsersUsernameSearchInput(val) {
+    usersSearchUsername = String(val || '').trim();
+    usersCurrentPage = 1;
+    const clearBtn = document.getElementById('btn-clear-users-search');
+    if (clearBtn) clearBtn.style.display = usersSearchUsername ? 'inline-block' : 'none';
+    const rmBtn = document.getElementById('btn-remove-users-filters');
+    if (rmBtn) {
+        const hasFilter = (usersFilterRoles.size > 0 || usersFilterStatuses.size > 0 || usersFilterAcademicYears.size > 0 || usersSearchUsername.length > 0);
+        rmBtn.style.display = hasFilter ? 'inline-block' : 'none';
+    }
+    renderUsers(allUsers);
+}
+window.onUsersUsernameSearchInput = onUsersUsernameSearchInput;
+
+function clearUsersUsernameSearch(keepOpen = true) {
+    usersSearchUsername = '';
+    usersCurrentPage = 1;
+    const input = document.getElementById('users-username-search-input');
+    if (input) {
+        input.value = '';
+        if (keepOpen) input.focus();
+    }
+    const clearBtn = document.getElementById('btn-clear-users-search');
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (!keepOpen) {
+        const wrap = document.getElementById('users-username-search-wrap');
+        if (wrap) wrap.style.display = 'none';
+    }
+    const rmBtn = document.getElementById('btn-remove-users-filters');
+    if (rmBtn) {
+        const hasFilter = (usersFilterRoles.size > 0 || usersFilterStatuses.size > 0 || usersFilterAcademicYears.size > 0);
+        rmBtn.style.display = hasFilter ? 'inline-block' : 'none';
+    }
+    renderUsers(allUsers);
+}
+window.clearUsersUsernameSearch = clearUsersUsernameSearch;
 
 function resetUsersFilter() {
     document.querySelectorAll('.users-filter-chk-role, .users-filter-chk-status, .users-filter-chk-ay').forEach(cb => {
@@ -4474,7 +4528,15 @@ function resetUsersFilter() {
     usersFilterRoles = new Set();
     usersFilterStatuses = new Set();
     usersFilterAcademicYears = new Set();
+    usersSearchUsername = '';
     usersCurrentPage = 1;
+
+    const searchInput = document.getElementById('users-username-search-input');
+    if (searchInput) searchInput.value = '';
+    const clearBtn = document.getElementById('btn-clear-users-search');
+    if (clearBtn) clearBtn.style.display = 'none';
+    const searchWrap = document.getElementById('users-username-search-wrap');
+    if (searchWrap) searchWrap.style.display = 'none';
 
     closeUsersFilterDropdown();
     updateUsersUnifiedFilterLabel();
@@ -4529,6 +4591,10 @@ function getUserPrimaryRoleKey(u) {
 function getFilteredAndSortedUsers(users) {
     let list = Array.isArray(users) ? [...users] : [];
 
+    if (usersSearchUsername) {
+        const q = usersSearchUsername.toLowerCase();
+        list = list.filter(u => String(u.username || '').toLowerCase().includes(q));
+    }
     if (usersFilterRoles.size > 0) {
         list = list.filter(u => usersFilterRoles.has(getUserPrimaryRoleKey(u)));
     }
@@ -6113,7 +6179,9 @@ function updateBodyScrollState() {
     const isAnyModalOpen = !!(
         document.querySelector('.modal-overlay.visible') ||
         document.querySelector('.commander-modal-overlay[style*="display: flex"]') ||
-        document.querySelector('.commander-modal-overlay[style*="display:flex"]')
+        document.querySelector('.commander-modal-overlay[style*="display:flex"]') ||
+        document.querySelector('.commandant-modal-overlay[style*="display: flex"]') ||
+        document.querySelector('.commandant-modal-overlay[style*="display:flex"]')
     );
     if (isAnyModalOpen) {
         document.documentElement.style.overflowY = 'hidden';
@@ -6147,7 +6215,7 @@ const modalObserver = new MutationObserver(() => {
     updateBodyScrollState();
 });
 
-document.querySelectorAll('.modal-overlay, .commander-modal-overlay').forEach(overlay => {
+document.querySelectorAll('.modal-overlay, .commander-modal-overlay, .commandant-modal-overlay').forEach(overlay => {
     modalObserver.observe(overlay, { attributes: true, attributeFilter: ['class', 'style'] });
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) {
@@ -6977,14 +7045,14 @@ function openCurrentCommanderDetails(index) {
     }
 
     modal.style.display = 'flex';
-    document.body.style.overflow = 'hidden';
+    updateBodyScrollState();
 }
 
 function closeCurrentCommanderDetails() {
     const modal = document.getElementById('modal-current-commander-details');
     if (modal) {
         modal.style.display = 'none';
-        document.body.style.overflow = '';
+        updateBodyScrollState();
     }
 }
 
@@ -7025,6 +7093,7 @@ function openEditCurrentCommanderBioModal() {
         editModal.style.display = 'flex';
         editModal.classList.add('visible');
     }
+    updateBodyScrollState();
 }
 
 function closeEditCurrentCommanderBioModal() {
@@ -7033,6 +7102,7 @@ function closeEditCurrentCommanderBioModal() {
         editModal.style.display = 'none';
         editModal.classList.remove('visible');
     }
+    updateBodyScrollState();
     // Return to the details modal view
     openCurrentCommanderDetails(activeCurrentCommanderDetailIndex);
 }
@@ -7690,35 +7760,43 @@ function orgTreeAvatarSvg(initials, bgHex) {
 }
 
 let orgTreeUploadedImages = {};
+let orgTreeNodesData = [];
 let activeOrgTreeUploadNodeKey = '';
+
+function getInitialsFromName(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'OT';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
 
 function renderOrgTreePhotoBox(nodeKey, name, initials, avatarBg, w, h) {
     const uploadedUrl = orgTreeUploadedImages[nodeKey] || '';
     const imgSrc = uploadedUrl || orgTreeAvatarSvg(initials, avatarBg);
     const isInstAdmin = !!(currentUser && currentUser.role === 'instituteadmin');
     const controlsHtml = isInstAdmin ? `
-        <div style="position:absolute; top:2px; right:2px; display:flex; gap:2px; z-index:2;">
+        <div class="org-tree-photo-actions" style="position:absolute; top:3px; right:3px; display:flex; gap:2px; z-index:2;">
             <button type="button" onclick="triggerOrgTreeImageUpload('${nodeKey}', event)" title="Upload Photo" aria-label="Upload Photo"
-                style="width:19px; height:19px; border-radius:3px; border:1px solid rgba(255,255,255,0.6); background:rgba(15,23,42,0.85); color:#fde047; font-size:10px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;">&#128247;</button>
-            ${uploadedUrl ? `<button type="button" onclick="deleteOrgTreeImage('${nodeKey}', event)" title="Delete Photo" aria-label="Delete Photo"
-                style="width:19px; height:19px; border-radius:3px; border:1px solid rgba(255,255,255,0.6); background:rgba(185,28,28,0.9); color:#fff; font-size:11px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; line-height:1;">&times;</button>` : ''}
+                style="width:20px; height:20px; border-radius:3px; border:1px solid rgba(255,255,255,0.6); background:rgba(15,23,42,0.85); color:#fde047; font-size:10px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0;">&#128247;</button>
+            <button type="button" onclick="deleteOrgTreeImage('${nodeKey}', event)" title="Delete Entry" aria-label="Delete Entry"
+                style="width:20px; height:20px; border-radius:3px; border:1px solid rgba(255,255,255,0.6); background:rgba(185,28,28,0.9); color:#fff; font-size:11px; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; line-height:1;">&times;</button>
         </div>
     ` : '';
     return `
-        <div style="position:relative; width:${w}px; height:${h}px; border:2px solid #cbd5e1; border-radius:4px; overflow:hidden; background:#0f172a; box-shadow:0 3px 8px rgba(0,0,0,0.25);">
+        <div class="org-tree-photo-box" style="position:relative; width:${w}px; height:${h}px; overflow:hidden;">
             <img src="${esc(imgSrc)}" alt="${esc(name)}" style="width:100%; height:100%; object-fit:cover; display:block;">
             ${controlsHtml}
         </div>
     `;
 }
 
-function renderOrgTreeNode(nodeKey, name, role, badgeBg, initials, avatarBg) {
+function renderOrgTreeNode(nodeKey, name, role, cardClass, initials, avatarBg) {
     return `
         <div style="display:flex; flex-direction:column; align-items:center;">
-            ${renderOrgTreePhotoBox(nodeKey, name, initials, avatarBg, 72, 84)}
-            <div style="margin-top:2px; background:${badgeBg}; color:#fff; border:2px solid #f59e0b; border-radius:3px; padding:4px 12px; text-align:center; min-width:165px; box-shadow:0 2px 6px rgba(0,0,0,0.2);">
-                <div style="font-size:0.76rem; font-weight:700; line-height:1.2;">${esc(name)}</div>
-                <div style="font-size:0.68rem; font-weight:700; letter-spacing:0.4px; color:#fef08a; margin-top:1px;">${esc(role)}</div>
+            ${renderOrgTreePhotoBox(nodeKey, name, initials, avatarBg, 96, 108)}
+            <div class="${cardClass}" style="margin-top:4px; padding:4px 12px; text-align:center; min-width:178px;">
+                <div style="font-size:0.78rem; font-weight:700; line-height:1.2;">${esc(name)}</div>
+                <div class="org-tree-role-text" style="font-size:0.68rem; font-weight:700; letter-spacing:0.4px; margin-top:1px;">${esc(role)}</div>
             </div>
         </div>
     `;
@@ -7728,15 +7806,47 @@ function renderOrgTreeContents() {
     const container = document.getElementById('org-tree-container');
     if (!container) return;
 
-    const wings = [
-        { title: 'SR TRG WING', officers: [{ key: 'sr_1', name: 'Col R. K. Verma', role: 'SR INSTRUCTOR', init: 'RV' }, { key: 'sr_2', name: 'Lt Col S. Nair', role: 'INSTRUCTOR', init: 'SN' }] },
-        { title: 'JR C WING', officers: [{ key: 'jrc_1', name: 'Lt Col A. Kulkarni', role: 'WING CDR', init: 'AK' }, { key: 'jrc_2', name: 'Maj P. Sharma', role: 'DS', init: 'PS' }] },
-        { title: 'BASIC TRG WING', officers: [{ key: 'basic_1', name: 'Lt Col M. Joshi', role: 'WING CDR', init: 'MJ' }, { key: 'basic_2', name: 'Maj N. Rao', role: 'DS', init: 'NR' }] },
-        { title: 'MNS TRG WING', officers: [{ key: 'mns_1', name: 'Col K. Menon', role: 'MNS WING CDR', init: 'KM' }, { key: 'mns_2', name: 'Lt Col R. Das', role: 'INSTRUCTOR', init: 'RD' }] },
-        { title: 'IT WING', officers: [{ key: 'it_1', name: 'Maj V. Kapoor', role: 'OIC IT WING', init: 'VK' }] },
-        { title: 'JR LDR WING', officers: [{ key: 'jrldr_1', name: 'Maj D. Chauhan', role: 'OIC JR LDR', init: 'DC' }] },
-        { title: 'HLTH TRG WING', officers: [{ key: 'hlth_1', name: 'Lt Col H. Pillai', role: 'OIC HLTH TRG', init: 'HP' }] }
+    const defaultNodes = [
+        { node_key: 'comdt', name: 'Maj Gen Parag A Deshmukh', designation: 'COMDT & CI', branch: 'TOP', wing: '' },
+        { node_key: 'dy_comdt', name: 'Brig Bhushan Asthana', designation: 'DY COMDT & SI', branch: 'TOP', wing: '' },
+        { node_key: 'ds_cord', name: 'Col Sanjeev Bajpayee', designation: 'DS CORD', branch: 'TRG', wing: '' },
+        { node_key: 'adjt', name: 'Maj Tariq Ahmad', designation: 'ADJT', branch: 'ADM', wing: '' },
+        { node_key: 'sr_1', name: 'Col R. K. Verma', designation: 'SR INSTRUCTOR', branch: 'TRG', wing: 'SR TRG WING' },
+        { node_key: 'sr_2', name: 'Lt Col S. Nair', designation: 'INSTRUCTOR', branch: 'TRG', wing: 'SR TRG WING' },
+        { node_key: 'jrc_1', name: 'Lt Col A. Kulkarni', designation: 'WING CDR', branch: 'TRG', wing: 'JR C WING' },
+        { node_key: 'jrc_2', name: 'Maj P. Sharma', designation: 'DS', branch: 'TRG', wing: 'JR C WING' },
+        { node_key: 'basic_1', name: 'Lt Col M. Joshi', designation: 'WING CDR', branch: 'TRG', wing: 'BASIC TRG WING' },
+        { node_key: 'basic_2', name: 'Maj N. Rao', designation: 'DS', branch: 'TRG', wing: 'BASIC TRG WING' },
+        { node_key: 'mns_1', name: 'Col K. Menon', designation: 'MNS WING CDR', branch: 'TRG', wing: 'MNS TRG WING' },
+        { node_key: 'mns_2', name: 'Lt Col R. Das', designation: 'INSTRUCTOR', branch: 'TRG', wing: 'MNS TRG WING' },
+        { node_key: 'it_1', name: 'Maj V. Kapoor', designation: 'OIC IT WING', branch: 'TRG', wing: 'IT WING' },
+        { node_key: 'jrldr_1', name: 'Maj D. Chauhan', designation: 'OIC JR LDR', branch: 'TRG', wing: 'JR LDR WING' },
+        { node_key: 'hlth_1', name: 'Lt Col H. Pillai', designation: 'OIC HLTH TRG', branch: 'TRG', wing: 'HLTH TRG WING' }
     ];
+
+    const nodes = (Array.isArray(orgTreeNodesData) && orgTreeNodesData.length > 0) ? orgTreeNodesData : defaultNodes;
+    const nodeNumMap = new Map();
+    nodes.forEach((n, idx) => {
+        const num = (n.sort_order && Number(n.sort_order) > 0) ? Number(n.sort_order) : (idx + 1);
+        nodeNumMap.set(n.node_key, num);
+    });
+    const topNodes = nodes.filter(n => (n.branch || '').toUpperCase() === 'TOP');
+    const trgHead = nodes.find(n => (n.branch || '').toUpperCase() === 'TRG' && !(n.wing || '').trim());
+    const admHead = nodes.find(n => (n.branch || '').toUpperCase() === 'ADM' && !(n.wing || '').trim());
+
+    const wingMap = new Map();
+    nodes.filter(n => (n.wing || '').trim() !== '').forEach(n => {
+        const wName = String(n.wing).trim();
+        if (!wingMap.has(wName)) wingMap.set(wName, []);
+        wingMap.get(wName).push({
+            key: n.node_key,
+            num: nodeNumMap.get(n.node_key) || '',
+            name: n.name,
+            role: n.designation,
+            init: getInitialsFromName(n.name)
+        });
+    });
+    const wings = Array.from(wingMap.entries()).map(([title, officers]) => ({ title, officers }));
 
     const wingsHtml = wings.map((w, idx) => {
         const isFirst = idx === 0;
@@ -7746,67 +7856,74 @@ function renderOrgTreeContents() {
             const oFirst = oIdx === 0;
             const oLast = oIdx === w.officers.length - 1;
             return `
-                <div style="display:flex; flex-direction:column; align-items:center; width:104px; flex-shrink:0; position:relative;">
-                    ${multi ? `<div style="position:relative; width:100%; height:12px;">
-                        <div style="position:absolute; top:0; left:${oFirst ? '50%' : '0'}; right:${oLast ? '50%' : '0'}; height:2px; background:#dc2626;"></div>
-                        <div style="position:absolute; top:0; left:50%; transform:translateX(-50%); width:2px; height:12px; background:#dc2626;"></div>
+                <div style="display:flex; flex-direction:column; align-items:center; width:108px; flex-shrink:0; position:relative;">
+                    ${multi ? `<div style="position:relative; width:100%; height:11px;">
+                        <div class="org-tree-line" style="position:absolute; top:0; left:${oFirst ? '50%' : '0'}; right:${oLast ? '50%' : '0'}; height:2px;"></div>
+                        <div class="org-tree-line" style="position:absolute; top:0; left:50%; transform:translateX(-50%); width:2px; height:11px;"></div>
                     </div>` : ''}
-                    ${renderOrgTreePhotoBox(o.key, o.name, o.init, '#1e3a8a', 58, 68)}
-                    <div style="margin-top:2px; background:#0f2a5c; color:#fff; border:1.5px solid #f59e0b; border-radius:3px; padding:3px 5px; text-align:center; width:100%; box-sizing:border-box;">
-                        <div style="font-size:0.64rem; font-weight:700; line-height:1.18; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(o.name)}</div>
-                        <div style="font-size:0.57rem; color:#fef08a; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(o.role)}</div>
+                    <div style="padding:0 3px; display:flex; flex-direction:column; align-items:center; width:100%; box-sizing:border-box;">
+                        ${renderOrgTreePhotoBox(o.key, o.name, o.init, '#1e293b', 84, 96)}
+                        <div class="org-tree-officer-card" style="margin-top:3px; padding:3px 4px; text-align:center; width:100%; box-sizing:border-box;">
+                            <div style="font-size:0.66rem; font-weight:700; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(o.name)}</div>
+                            <div class="org-tree-role-text" style="font-size:0.58rem; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(o.role)}</div>
+                        </div>
                     </div>
                 </div>
             `;
         }).join('');
 
         return `
-            <div style="display:flex; flex-direction:column; align-items:center; position:relative; padding:0 8px;">
-                <div style="position:relative; width:100%; height:18px;">
-                    <div style="position:absolute; top:0; left:${isFirst ? '50%' : '0'}; right:${isLast ? '50%' : '0'}; height:2px; background:#dc2626;"></div>
-                    <div style="position:absolute; top:0; left:50%; transform:translateX(-50%); width:2px; height:18px; background:#dc2626;"></div>
-                </div>
-                <div style="background:#0f2a5c; color:#fef08a; border:2px solid #f59e0b; border-radius:3px; padding:4px 10px; font-size:0.71rem; font-weight:800; letter-spacing:0.4px; text-align:center; white-space:nowrap;">${esc(w.title)}</div>
-                <div style="width:2px; height:14px; background:#dc2626;"></div>
-                <div style="display:flex; gap:10px; justify-content:center; align-items:flex-start;">
-                    ${officersHtml}
+            <div style="display:flex; flex-direction:column; align-items:center; position:relative;">
+                ${wings.length > 1 ? `<div style="position:relative; width:100%; height:14px;">
+                    <div class="org-tree-line" style="position:absolute; top:0; left:${isFirst ? '50%' : '0'}; right:${isLast ? '50%' : '0'}; height:2px;"></div>
+                    <div class="org-tree-line" style="position:absolute; top:0; left:50%; transform:translateX(-50%); width:2px; height:14px;"></div>
+                </div>` : '<div class="org-tree-line" style="width:2px; height:14px;"></div>'}
+                <div style="padding:0 6px; display:flex; flex-direction:column; align-items:center;">
+                    <div class="org-tree-wing-pill" style="padding:4px 10px; font-size:0.71rem; font-weight:800; letter-spacing:0.3px; text-align:center; white-space:nowrap;">${esc(w.title)}</div>
+                    <div class="org-tree-line" style="width:2px; height:10px;"></div>
+                    <div style="display:flex; justify-content:center; align-items:flex-start;">
+                        ${officersHtml}
+                    </div>
                 </div>
             </div>
         `;
     }).join('');
 
+    const topHtml = topNodes.map((tn, idx) => {
+        const cardCls = idx === 0 ? 'org-tree-card-top1' : 'org-tree-card-top2';
+        const avBg = idx === 0 ? '#681320' : '#1e293b';
+        return `
+            ${renderOrgTreeNode(tn.node_key, tn.name, tn.designation, cardCls, getInitialsFromName(tn.name), avBg)}
+            <div class="org-tree-line" style="width:2px; height:12px;"></div>
+        `;
+    }).join('');
+
     container.innerHTML = `
-        <div style="display:flex; flex-direction:column; align-items:center; padding-bottom:1rem;">
-            ${renderOrgTreeNode('comdt', 'Maj Gen Parag A Deshmukh', 'COMDT & CI', '#dc2626', 'PD', '#7f1d1d')}
-            <div style="width:2px; height:14px; background:#dc2626;"></div>
-            ${renderOrgTreeNode('dy_comdt', 'Brig Bhushan Asthana', 'DY COMDT & SI', '#6d28d9', 'BA', '#4c1d95')}
-            <div style="width:2px; height:16px; background:#dc2626;"></div>
-
-            <!-- TRG vs ADM Horizontal Branch -->
-            <div style="width:76%; display:flex; justify-content:space-between; align-items:flex-start; position:relative;">
-                <div style="position:absolute; top:0; left:82px; right:82px; height:2px; background:#dc2626;"></div>
-                <!-- Left: TRG -->
-                <div style="display:flex; flex-direction:column; align-items:center; width:166px;">
-                    <div style="width:2px; height:14px; background:#dc2626;"></div>
-                    <div style="background:#0f2a5c; color:#fef08a; border:2px solid #f59e0b; border-radius:3px; padding:3px 16px; font-size:0.72rem; font-weight:800;">TRG</div>
-                    <div style="width:2px; height:12px; background:#dc2626;"></div>
-                    ${renderOrgTreeNode('ds_cord', 'Col Sanjeev Bajpayee', 'DS CORD', '#0f2a5c', 'SB', '#1e3a8a')}
-                    <div style="width:2px; height:18px; background:#dc2626;"></div>
-                </div>
-
-                <!-- Right: ADM -->
-                <div style="display:flex; flex-direction:column; align-items:center; width:166px;">
-                    <div style="width:2px; height:14px; background:#dc2626;"></div>
-                    <div style="background:#0f2a5c; color:#fef08a; border:2px solid #f59e0b; border-radius:3px; padding:3px 16px; font-size:0.72rem; font-weight:800;">ADM</div>
-                    <div style="width:2px; height:12px; background:#dc2626;"></div>
-                    ${renderOrgTreeNode('adjt', 'Maj Tariq Ahmad', 'ADJT', '#0f2a5c', 'TA', '#1e3a8a')}
-                </div>
-            </div>
-
-            <!-- 7 Wings Row -->
+        <div style="display:inline-flex; flex-direction:column; align-items:center; min-width:720px; padding-bottom:0.75rem;">
+            ${topHtml}
+            ${(trgHead || admHead) ? `
+            <div style="width:100%; display:grid; grid-template-columns:${(trgHead && admHead) ? '1fr 1fr' : '1fr'}; align-items:start; position:relative;">
+                ${(trgHead && admHead) ? `<div class="org-tree-line" style="position:absolute; top:0; left:25%; right:25%; height:2px;"></div>` : ''}
+                ${trgHead ? `
+                <div style="display:flex; flex-direction:column; align-items:center; position:relative;">
+                    <div class="org-tree-line" style="width:2px; height:12px;"></div>
+                    <div class="org-tree-branch-pill" style="padding:3px 16px; font-size:0.72rem; font-weight:800;">TRG</div>
+                    <div class="org-tree-line" style="width:2px; height:10px;"></div>
+                    ${renderOrgTreeNode(trgHead.node_key, trgHead.name, trgHead.designation, 'org-tree-card-branch', getInitialsFromName(trgHead.name), '#1e293b')}
+                    ${wings.length > 0 ? `<div class="org-tree-line" style="width:2px; height:14px;"></div>` : ''}
+                </div>` : ''}
+                ${admHead ? `
+                <div style="display:flex; flex-direction:column; align-items:center; position:relative;">
+                    <div class="org-tree-line" style="width:2px; height:12px;"></div>
+                    <div class="org-tree-branch-pill" style="padding:3px 16px; font-size:0.72rem; font-weight:800;">ADM</div>
+                    <div class="org-tree-line" style="width:2px; height:10px;"></div>
+                    ${renderOrgTreeNode(admHead.node_key, admHead.name, admHead.designation, 'org-tree-card-branch', getInitialsFromName(admHead.name), '#1e293b')}
+                </div>` : ''}
+            </div>` : ''}
+            ${wings.length > 0 ? `
             <div style="display:flex; justify-content:center; align-items:flex-start;">
                 ${wingsHtml}
-            </div>
+            </div>` : ''}
         </div>
     `;
 }
@@ -7817,19 +7934,76 @@ async function openOrgTreeModal() {
     renderOrgTreeContents();
     modal.classList.add('visible');
     try {
-        const res = await fetch('/api/org-tree');
+        const res = await fetch('/api/org-tree?_t=' + Date.now(), { cache: 'no-store' });
         const data = await res.json();
-        if (data.status === 'success' && data.images) {
-            orgTreeUploadedImages = data.images;
+        if (data.status === 'success') {
+            orgTreeUploadedImages = data.images || {};
+            orgTreeNodesData = Array.isArray(data.nodes) ? data.nodes : [];
             renderOrgTreeContents();
         }
     } catch (e) {}
 }
 window.openOrgTreeModal = openOrgTreeModal;
 
+async function handleOrgTreeSingleExcelUpload(input) {
+    if (!input || !input.files || !input.files[0]) return;
+    const file = input.files[0];
+    const token = (typeof csrfToken !== 'undefined' && csrfToken) ? csrfToken : (sessionStorage.getItem('ek_csrf_token') || '');
+    const fd = new FormData();
+    fd.append('file', file);
+    if (token) fd.append('csrf_token', token);
+    const btn = document.getElementById('btn-upload-org-tree-excel');
+    if (btn) btn.disabled = true;
+    showToast('Importing Organization Tree from Excel...', 'info');
+    try {
+        const res = await fetch('/api/org-tree/import', {
+            method: 'POST',
+            headers: token ? { 'X-CSRF-Token': token } : {},
+            body: fd,
+            cache: 'no-store'
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            showToast(data.message || 'Organization tree updated', 'success');
+            const freshRes = await fetch('/api/org-tree?_t=' + Date.now(), { cache: 'no-store' });
+            const freshData = await freshRes.json();
+            if (freshData.status === 'success') {
+                orgTreeUploadedImages = freshData.images || {};
+                orgTreeNodesData = Array.isArray(freshData.nodes) ? freshData.nodes : [];
+                renderOrgTreeContents();
+            } else {
+                await openOrgTreeModal();
+            }
+        } else {
+            showToast(data.message || 'Failed to import organization tree', 'error');
+        }
+    } catch (e) {
+        showToast('Import error: ' + e.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+        input.value = '';
+    }
+}
+window.handleOrgTreeSingleExcelUpload = handleOrgTreeSingleExcelUpload;
+
 function triggerOrgTreeImageUpload(nodeKey, ev) {
     if (ev) ev.stopPropagation();
     activeOrgTreeUploadNodeKey = nodeKey;
+    const node = (Array.isArray(orgTreeNodesData) ? orgTreeNodesData : []).find(n => n.node_key === nodeKey);
+    const keyInp = document.getElementById('org-tree-edit-node-key');
+    const nameInp = document.getElementById('org-tree-edit-name');
+    const desigInp = document.getElementById('org-tree-edit-designation');
+    const photoInp = document.getElementById('org-tree-edit-photo');
+    if (keyInp) keyInp.value = nodeKey;
+    if (nameInp) nameInp.value = node ? (node.name || '') : '';
+    if (desigInp) desigInp.value = node ? (node.designation || '') : '';
+    if (photoInp) photoInp.value = '';
+    const modal = document.getElementById('modal-org-tree-edit-node');
+    if (modal) {
+        modal.classList.add('visible');
+        if (nameInp) setTimeout(() => nameInp.focus(), 20);
+        return;
+    }
     const inp = document.getElementById('org-tree-file-input');
     if (inp) {
         inp.value = '';
@@ -7837,6 +8011,68 @@ function triggerOrgTreeImageUpload(nodeKey, ev) {
     }
 }
 window.triggerOrgTreeImageUpload = triggerOrgTreeImageUpload;
+
+function closeOrgTreeEditNodeModal() {
+    const modal = document.getElementById('modal-org-tree-edit-node');
+    if (modal) modal.classList.remove('visible');
+}
+window.closeOrgTreeEditNodeModal = closeOrgTreeEditNodeModal;
+
+async function submitOrgTreeEditNode(e) {
+    if (e) e.preventDefault();
+    const nodeKey = (document.getElementById('org-tree-edit-node-key') || {}).value || activeOrgTreeUploadNodeKey;
+    const nameVal = ((document.getElementById('org-tree-edit-name') || {}).value || '').trim();
+    const desigVal = ((document.getElementById('org-tree-edit-designation') || {}).value || '').trim();
+    const photoInp = document.getElementById('org-tree-edit-photo');
+    const file = (photoInp && photoInp.files && photoInp.files[0]) ? photoInp.files[0] : null;
+    if (!nodeKey || !nameVal) {
+        showToast('Officer name is required', 'error');
+        return;
+    }
+    if (file && file.size > 15 * 1024 * 1024) {
+        showToast('Image exceeds 15MB limit', 'error');
+        return;
+    }
+    const token = (typeof csrfToken !== 'undefined' && csrfToken) ? csrfToken : (sessionStorage.getItem('ek_csrf_token') || '');
+    const fd = new FormData();
+    fd.append('node_key', nodeKey);
+    fd.append('name', nameVal);
+    fd.append('designation', desigVal);
+    if (file) fd.append('image', file);
+    if (token) fd.append('csrf_token', token);
+    const btn = document.getElementById('btn-save-org-tree-node');
+    if (btn) btn.disabled = true;
+    try {
+        const res = await fetch('/api/org-tree/upload', {
+            method: 'POST',
+            headers: token ? { 'X-CSRF-Token': token } : {},
+            body: fd
+        });
+        const data = await res.json();
+        if (data.status === 'success') {
+            if (Array.isArray(orgTreeNodesData)) {
+                const target = orgTreeNodesData.find(n => n.node_key === nodeKey);
+                if (target) {
+                    target.name = nameVal;
+                    target.designation = desigVal;
+                }
+            }
+            if (data.image_url) {
+                orgTreeUploadedImages[nodeKey] = data.image_url;
+            }
+            renderOrgTreeContents();
+            closeOrgTreeEditNodeModal();
+            showToast(data.message || 'Organization tree entry updated', 'success');
+        } else {
+            showToast(data.message || 'Failed to update entry', 'error');
+        }
+    } catch (err) {
+        showToast('Update error: ' + err.message, 'error');
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+window.submitOrgTreeEditNode = submitOrgTreeEditNode;
 
 async function handleOrgTreeImageSelected(input) {
     if (!input.files || !input.files[0] || !activeOrgTreeUploadNodeKey) return;
@@ -7885,8 +8121,11 @@ async function deleteOrgTreeImage(nodeKey, ev) {
         const data = await res.json();
         if (data.status === 'success') {
             delete orgTreeUploadedImages[nodeKey];
+            if (Array.isArray(orgTreeNodesData)) {
+                orgTreeNodesData = orgTreeNodesData.filter(n => n.node_key !== nodeKey);
+            }
             renderOrgTreeContents();
-            showToast('Organization tree photo deleted', 'success');
+            showToast(data.message || 'Organization tree entry removed', 'success');
         } else {
             showToast(data.message || 'Failed to delete photo', 'error');
         }

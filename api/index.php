@@ -1514,6 +1514,10 @@ if (preg_match('#^/api/users/([A-Za-z0-9_-]+)/courses/assign$#', $path, $pm)) {
     $action = 'current-commanders-image';
 } elseif (preg_match('#^/api/current-commanders/upload$#', $path, $pm)) {
     $action = 'current-commanders-upload';
+} elseif (preg_match('#^/api/org-tree/import$#', $path, $pm)) {
+    $action = 'org-tree-import';
+} elseif (preg_match('#^/api/org-tree/template$#', $path, $pm)) {
+    $action = 'org-tree-template';
 } elseif (preg_match('#^/api/org-tree/upload$#', $path, $pm)) {
     $action = 'org-tree-upload';
 } elseif (preg_match('#^/api/org-tree/image$#', $path, $pm)) {
@@ -1548,7 +1552,7 @@ if ($isMutating) {
 }
 
 // 2. Enforce Content-Type and parse request payload (SEC-C03)
-$isUploadRoute = in_array($action, ['course-ppts-upload', 'course-ppts-update', 'commanders-upload', 'current-commanders-upload', 'org-tree-upload', 'users-bulk-upload', 'users-bulk-preview', 'course-enrolled-bulk'], true);
+$isUploadRoute = in_array($action, ['course-ppts-upload', 'course-ppts-update', 'commanders-upload', 'current-commanders-upload', 'org-tree-upload', 'org-tree-import', 'users-bulk-upload', 'users-bulk-preview', 'course-enrolled-bulk'], true);
 $rawInput = file_get_contents('php://input');
 $body = [];
 
@@ -7754,6 +7758,16 @@ try {
                 uploaded_by BIGINT DEFAULT 0,
                 timecreated BIGINT NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_nodes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                node_key VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(255) NOT NULL,
+                designation VARCHAR(255) NOT NULL,
+                branch VARCHAR(32) NOT NULL DEFAULT 'TRG',
+                wing VARCHAR(120) NOT NULL DEFAULT '',
+                sort_order INT NOT NULL DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
             $images = [];
             $res = $mysqli->query("SELECT node_key FROM mdl_otc_org_tree_images");
@@ -7765,7 +7779,315 @@ try {
                 }
                 $res->free();
             }
-            echo json_encode(['status' => 'success', 'images' => $images]);
+
+            $nodes = [];
+            $nRes = $mysqli->query("SELECT node_key, name, designation, branch, wing, sort_order FROM mdl_otc_org_tree_nodes ORDER BY sort_order ASC, id ASC");
+            if ($nRes) {
+                while ($nr = $nRes->fetch_assoc()) {
+                    $nodes[] = $nr;
+                }
+                $nRes->free();
+            }
+            echo json_encode(['status' => 'success', 'images' => $images, 'nodes' => $nodes]);
+            break;
+
+        case 'org-tree-template':
+            $currentUser = require_role(['instituteadmin']);
+            $sampleXlsx = '/var/www/frontend/samples/otc_organization_tree_sample.xlsx';
+            if (is_file($sampleXlsx)) {
+                header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                header('Content-Disposition: attachment; filename="otc_organization_tree_sample.xlsx"');
+                header('Content-Length: ' . filesize($sampleXlsx));
+                readfile($sampleXlsx);
+                exit;
+            }
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="otc_organization_tree_template.csv"');
+            echo "No,Branch,Department,Name,Designation,Photo\n";
+            echo "1,TOP,,Maj Gen Parag A Deshmukh,COMDT & CI,comdt.jpg\n";
+            echo "2,TOP,,Brig Bhushan Asthana,DY COMDT & SI,dy_comdt.jpg\n";
+            echo "3,TRG,,Col Sanjeev Bajpayee,DS CORD,ds_cord.jpg\n";
+            echo "4,ADM,,Maj Tariq Ahmad,ADJT,adjt.jpg\n";
+            echo "5,TRG,SR TRG WING,Col R. K. Verma,SR INSTRUCTOR,sr_1.jpg\n";
+            echo "6,TRG,SR TRG WING,Lt Col S. Nair,INSTRUCTOR,sr_2.jpg\n";
+            echo "7,TRG,JR C WING,Lt Col A. Kulkarni,WING CDR,jrc_1.jpg\n";
+            echo "8,TRG,JR C WING,Maj P. Sharma,DS,jrc_2.jpg\n";
+            echo "9,TRG,BASIC TRG WING,Lt Col M. Joshi,WING CDR,basic_1.jpg\n";
+            echo "10,TRG,BASIC TRG WING,Maj N. Rao,DS,basic_2.jpg\n";
+            echo "11,TRG,MNS TRG WING,Col K. Menon,MNS WING CDR,mns_1.jpg\n";
+            echo "12,TRG,MNS TRG WING,Lt Col R. Das,INSTRUCTOR,mns_2.jpg\n";
+            echo "13,TRG,IT WING,Maj V. Kapoor,OIC IT WING,it_1.jpg\n";
+            echo "14,TRG,JR LDR WING,Maj D. Chauhan,OIC JR LDR,jrldr_1.jpg\n";
+            echo "15,TRG,HLTH TRG WING,Lt Col H. Pillai,OIC HLTH TRG,hlth_1.jpg\n";
+            echo "16,TRG,RESEARCH & SIM WING,Maj A. Sen,OIC RESEARCH WING,research_1.jpg\n";
+            exit;
+
+        case 'org-tree-import':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $file = $_FILES['file'] ?? null;
+            if (!$file || $file['error'] !== UPLOAD_ERR_OK) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid Excel or CSV file is required']);
+                break;
+            }
+            if ($file['size'] > 15 * 1024 * 1024) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'File exceeds 15MB limit']);
+                break;
+            }
+            $ext = strtolower(pathinfo(basename((string)$file['name']), PATHINFO_EXTENSION));
+            if (!in_array($ext, ['csv', 'xlsx', 'xls', 'tsv', 'txt'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Unsupported format. Upload .xlsx, .xls, or .csv']);
+                break;
+            }
+            $rows = parse_spreadsheet_rows($file['tmp_name'], $ext);
+            if (empty($rows) || count($rows) < 2) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Spreadsheet contains no data rows']);
+                break;
+            }
+
+            // Map header columns flexibly (exact match first, then substring)
+            $headers = array_map(fn($h) => strtolower(preg_replace('/[^a-z0-9]/', '', (string)$h)), $rows[0]);
+            $findCol = static function(array $cands) use ($headers): int {
+                foreach ($cands as $c) {
+                    foreach ($headers as $idx => $h) {
+                        if ($h === $c) return (int)$idx;
+                    }
+                }
+                foreach ($headers as $idx => $h) {
+                    foreach ($cands as $c) {
+                        if (strlen($c) >= 3 && str_contains($h, $c)) return (int)$idx;
+                    }
+                }
+                return -1;
+            };
+            $numCol = $findCol(['no', 'srno', 'number', 'position', 'pos']);
+            $nameCol = $findCol(['name', 'officer', 'fullname']);
+            $desigCol = $findCol(['designation', 'role', 'rank', 'title', 'post']);
+            $branchCol = $findCol(['branch', 'division', 'group']);
+            $wingCol = $findCol(['department', 'wing', 'unit', 'section']);
+            $imgCol = $findCol(['photo', 'image', 'pic', 'filename']);
+            $keyCol = $findCol(['nodekey', 'key', 'id']);
+
+            if ($nameCol < 0 || $desigCol < 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Spreadsheet must include "name" and "designation" columns']);
+                break;
+            }
+
+            // Collect uploaded images keyed by lowercase basename & stem
+            $uploadedImgMap = [];
+            if (!empty($_FILES['images']) && is_array($_FILES['images']['name'])) {
+                $cnt = count($_FILES['images']['name']);
+                for ($k = 0; $k < $cnt; $k++) {
+                    if (($_FILES['images']['error'][$k] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+                    $bName = strtolower(basename((string)$_FILES['images']['name'][$k]));
+                    $stem = strtolower(pathinfo($bName, PATHINFO_FILENAME));
+                    $tmpPath = $_FILES['images']['tmp_name'][$k];
+                    $uploadedImgMap[$bName] = $tmpPath;
+                    $uploadedImgMap[$stem] = $tmpPath;
+                }
+            }
+
+            // Also extract embedded images from .xlsx (mapped by 0-based row index if anchored in drawing1.xml)
+            $xlsxRowImages = [];
+            $xlsxTmpFiles = [];
+            if ($ext === 'xlsx' && class_exists('ZipArchive')) {
+                $zip = new ZipArchive();
+                if ($zip->open($file['tmp_name']) === true) {
+                    $relsMap = [];
+                    $relsXml = $zip->getFromName('xl/drawings/_rels/drawing1.xml.rels');
+                    if ($relsXml !== false) {
+                        $rx = @simplexml_load_string($relsXml);
+                        if ($rx) {
+                            foreach ($rx->Relationship as $rel) {
+                                $rId = (string)$rel['Id'];
+                                $tgt = (string)$rel['Target'];
+                                $zipPath = ltrim(str_replace('../', 'xl/', $tgt), '/');
+                                if (!str_starts_with($zipPath, 'xl/')) $zipPath = 'xl/drawings/' . $zipPath;
+                                $relsMap[$rId] = $zipPath;
+                            }
+                        }
+                    }
+                    $drawXml = $zip->getFromName('xl/drawings/drawing1.xml');
+                    if ($drawXml !== false) {
+                        $dx = @simplexml_load_string($drawXml);
+                        if ($dx) {
+                            $dx->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+                            $dx->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+                            $dx->registerXPathNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+                            foreach ($dx->xpath('//xdr:twoCellAnchor | //xdr:oneCellAnchor') as $anc) {
+                                $fromRow = $anc->xpath('xdr:from/xdr:row');
+                                $blip = $anc->xpath('.//a:blip/@r:embed');
+                                if (!empty($fromRow) && !empty($blip)) {
+                                    $rIdx = (int)$fromRow[0];
+                                    $rId = (string)$blip[0];
+                                    if (isset($relsMap[$rId])) {
+                                        $imgBytes = $zip->getFromName($relsMap[$rId]);
+                                        if ($imgBytes !== false) {
+                                            $tmpImg = tempnam(sys_get_temp_dir(), 'orgx_');
+                                            file_put_contents($tmpImg, $imgBytes);
+                                            $xlsxRowImages[$rIdx] = $tmpImg;
+                                            $xlsxTmpFiles[] = $tmpImg;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    $zip->close();
+                }
+            }
+
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_nodes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                node_key VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(255) NOT NULL,
+                designation VARCHAR(255) NOT NULL,
+                branch VARCHAR(32) NOT NULL DEFAULT 'TRG',
+                wing VARCHAR(120) NOT NULL DEFAULT '',
+                sort_order INT NOT NULL DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $storageDir = '/var/www/moodledata/org_tree';
+            if (!is_dir($storageDir)) @mkdir($storageDir, 0775, true);
+
+            $saveSanitizedOrgImg = static function(string $srcTmp, string $nodeKey) use ($storageDir, $mysqli, $currentUser): bool {
+                $info = @getimagesize($srcTmp);
+                if (!$info || !in_array($info['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)) return false;
+                $src = null;
+                $ext = 'jpg';
+                $mime = $info['mime'];
+                if ($mime === 'image/jpeg') { $src = @imagecreatefromjpeg($srcTmp); $ext = 'jpg'; }
+                elseif ($mime === 'image/png') { $src = @imagecreatefrompng($srcTmp); $ext = 'png'; }
+                elseif ($mime === 'image/webp') { $src = @imagecreatefromwebp($srcTmp); $ext = 'webp'; }
+                if (!$src) return false;
+                $fname = 'org_' . $nodeKey . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+                $dest = $storageDir . '/' . $fname;
+                $ok = false;
+                if ($ext === 'jpg') $ok = imagejpeg($src, $dest, 90);
+                elseif ($ext === 'png') { imagealphablending($src, false); imagesavealpha($src, true); $ok = imagepng($src, $dest, 8); }
+                elseif ($ext === 'webp') $ok = imagewebp($src, $dest, 90);
+                imagedestroy($src);
+                if (!$ok || !is_file($dest)) return false;
+                @chmod($dest, 0640);
+                $uid = (int)$currentUser['id'];
+                $ins = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_images (node_key, filename, mime_type, uploaded_by, timecreated) VALUES (?, ?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE filename = VALUES(filename), mime_type = VALUES(mime_type), uploaded_by = VALUES(uploaded_by), timecreated = VALUES(timecreated)");
+                $ins->bind_param('sssi', $nodeKey, $fname, $mime, $uid);
+                $ins->execute();
+                $ins->close();
+                return true;
+            };
+
+            $parsedNodes = [];
+            $usedKeys = [];
+            for ($i = 1; $i < count($rows); $i++) {
+                $r = $rows[$i];
+                $name = trim((string)($r[$nameCol] ?? ''));
+                $desig = trim((string)($r[$desigCol] ?? ''));
+                if ($name === '' && $desig === '') continue;
+
+                $posNo = ($numCol >= 0 && is_numeric(trim((string)($r[$numCol] ?? '')))) ? (int)trim((string)$r[$numCol]) : $i;
+                if ($posNo <= 0) $posNo = $i;
+
+                $branch = $branchCol >= 0 ? strtoupper(trim((string)($r[$branchCol] ?? ''))) : '';
+                if (!in_array($branch, ['TOP', 'TRG', 'ADM'], true)) {
+                    $uDesig = strtoupper($desig);
+                    if (str_contains($uDesig, 'COMDT')) $branch = 'TOP';
+                    elseif (str_contains($uDesig, 'ADJT') || str_contains($uDesig, 'ADM')) $branch = 'ADM';
+                    elseif ($posNo <= 2) $branch = 'TOP';
+                    elseif ($posNo === 4) $branch = 'ADM';
+                    else $branch = 'TRG';
+                }
+                $wing = $wingCol >= 0 ? strtoupper(trim((string)($r[$wingCol] ?? ''))) : '';
+                if ($wing === '' && $branch === 'TRG' && $posNo >= 5) {
+                    $defaultWingsByPos = [
+                        5 => 'SR TRG WING', 6 => 'SR TRG WING',
+                        7 => 'JR C WING', 8 => 'JR C WING',
+                        9 => 'BASIC TRG WING', 10 => 'BASIC TRG WING',
+                        11 => 'MNS TRG WING', 12 => 'MNS TRG WING',
+                        13 => 'IT WING',
+                        14 => 'JR LDR WING',
+                        15 => 'HLTH TRG WING',
+                    ];
+                    $wing = $defaultWingsByPos[$posNo] ?? 'ADDITIONAL WING';
+                }
+                $rawKey = $keyCol >= 0 ? preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($r[$keyCol] ?? '')) : '';
+                $nodeKey = $rawKey !== '' ? $rawKey : ('node_' . $posNo);
+                while (isset($usedKeys[$nodeKey])) { $nodeKey .= '_' . $i; }
+                $usedKeys[$nodeKey] = true;
+
+                $parsedNodes[] = [
+                    'node_key' => $nodeKey,
+                    'name' => $name,
+                    'designation' => $desig,
+                    'branch' => $branch,
+                    'wing' => $wing,
+                    'sort_order' => $posNo,
+                    'row_idx' => $i,
+                    'img_ref' => $imgCol >= 0 ? strtolower(trim((string)($r[$imgCol] ?? ''))) : ''
+                ];
+            }
+
+            usort($parsedNodes, static fn($a, $b) => $a['sort_order'] <=> $b['sort_order']);
+
+            if (empty($parsedNodes)) {
+                foreach ($xlsxTmpFiles as $tf) { @unlink($tf); }
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'No valid rows with name and designation found']);
+                break;
+            }
+
+            $mysqli->begin_transaction();
+            $mysqli->query("DELETE FROM mdl_otc_org_tree_nodes");
+            $insNode = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_nodes (node_key, name, designation, branch, wing, sort_order, timecreated) VALUES (?, ?, ?, ?, ?, ?, UNIX_TIMESTAMP())");
+            foreach ($parsedNodes as $pn) {
+                $insNode->bind_param('sssssi', $pn['node_key'], $pn['name'], $pn['designation'], $pn['branch'], $pn['wing'], $pn['sort_order']);
+                $insNode->execute();
+            }
+            $insNode->close();
+            $mysqli->commit();
+
+            $imgSavedCount = 0;
+            foreach ($parsedNodes as $pn) {
+                $nk = $pn['node_key'];
+                $srcImg = null;
+                $ref = $pn['img_ref'];
+                $refStem = pathinfo($ref, PATHINFO_FILENAME);
+                $nameKey = strtolower(trim($pn['name']));
+                if ($ref !== '' && isset($uploadedImgMap[$ref])) $srcImg = $uploadedImgMap[$ref];
+                elseif ($refStem !== '' && isset($uploadedImgMap[$refStem])) $srcImg = $uploadedImgMap[$refStem];
+                elseif (isset($uploadedImgMap[strtolower($nk)])) $srcImg = $uploadedImgMap[strtolower($nk)];
+                elseif (isset($uploadedImgMap[$nameKey])) $srcImg = $uploadedImgMap[$nameKey];
+                elseif (isset($xlsxRowImages[$pn['row_idx']])) $srcImg = $xlsxRowImages[$pn['row_idx']];
+
+                if ($srcImg && $saveSanitizedOrgImg($srcImg, $nk)) {
+                    $imgSavedCount++;
+                }
+            }
+            foreach ($xlsxTmpFiles as $tf) { @unlink($tf); }
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => sprintf('Imported %d organization node(s) and %d photo(s).', count($parsedNodes), $imgSavedCount),
+                'count' => count($parsedNodes),
+                'images_saved' => $imgSavedCount
+            ]);
             break;
 
         case 'org-tree-upload':
@@ -7781,9 +8103,29 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
                 break;
             }
-            if (empty($_FILES['image']) || !is_array($_FILES['image']) || $_FILES['image']['error'] !== UPLOAD_ERR_OK) {
+            $hasImage = (!empty($_FILES['image']) && is_array($_FILES['image']) && $_FILES['image']['error'] === UPLOAD_ERR_OK);
+            $newName = trim((string)($_POST['name'] ?? ''));
+            $newDesig = trim((string)($_POST['designation'] ?? ''));
+            if (!$hasImage && $newName === '') {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Valid image file is required']);
+                echo json_encode(['status' => 'error', 'message' => 'Provide an image or officer name to update']);
+                break;
+            }
+            if ($newName !== '') {
+                $updNode = $mysqli->prepare("UPDATE mdl_otc_org_tree_nodes SET name = ?, designation = ? WHERE node_key = ?");
+                if ($updNode) {
+                    $updNode->bind_param('sss', $newName, $newDesig, $nodeKey);
+                    $updNode->execute();
+                    $updNode->close();
+                }
+            }
+            if (!$hasImage) {
+                echo json_encode([
+                    'status' => 'success',
+                    'message' => 'Organization tree entry updated',
+                    'name' => $newName,
+                    'designation' => $newDesig
+                ]);
                 break;
             }
             $imgFile = $_FILES['image'];
@@ -7866,7 +8208,9 @@ try {
             $sig = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
             echo json_encode([
                 'status' => 'success',
-                'message' => 'Organization tree image uploaded',
+                'message' => $newName !== '' ? 'Organization tree entry & photo updated' : 'Organization tree image uploaded',
+                'name' => $newName,
+                'designation' => $newDesig,
                 'image_url' => '/api/org-tree/image?key=' . rawurlencode($nodeKey) . '&sig=' . $sig . '&_t=' . time()
             ]);
             break;
@@ -7934,7 +8278,13 @@ try {
             $del->bind_param('s', $nodeKey);
             $del->execute();
             $del->close();
-            echo json_encode(['status' => 'success', 'message' => 'Organization tree image removed']);
+            $delNode = $mysqli->prepare("DELETE FROM mdl_otc_org_tree_nodes WHERE node_key = ?");
+            if ($delNode) {
+                $delNode->bind_param('s', $nodeKey);
+                $delNode->execute();
+                $delNode->close();
+            }
+            echo json_encode(['status' => 'success', 'message' => 'Organization tree entry removed']);
             break;
 
         // =====================================================================
@@ -8429,6 +8779,16 @@ try {
                 uploaded_by BIGINT DEFAULT 0,
                 timecreated BIGINT NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_nodes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                node_key VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(255) NOT NULL,
+                designation VARCHAR(255) NOT NULL,
+                branch VARCHAR(32) NOT NULL DEFAULT 'TRG',
+                wing VARCHAR(120) NOT NULL DEFAULT '',
+                sort_order INT NOT NULL DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
             $images = [];
             $res = $mysqli->query("SELECT node_key FROM mdl_otc_org_tree_images");
@@ -8440,7 +8800,315 @@ try {
                 }
                 $res->free();
             }
-            echo json_encode(['status' => 'success', 'images' => $images]);
+
+            $nodes = [];
+            $nRes = $mysqli->query("SELECT node_key, name, designation, branch, wing, sort_order FROM mdl_otc_org_tree_nodes ORDER BY sort_order ASC, id ASC");
+            if ($nRes) {
+                while ($nr = $nRes->fetch_assoc()) {
+                    $nodes[] = $nr;
+                }
+                $nRes->free();
+            }
+            echo json_encode(['status' => 'success', 'images' => $images, 'nodes' => $nodes]);
+            break;
+
+        case 'org-tree-template':
+            $currentUser = require_role(['instituteadmin']);
+            $sampleXlsx = '/var/www/frontend/samples/otc_organization_tree_sample.xlsx';
+            if (is_file($sampleXlsx)) {
+                header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+                header('Content-Disposition: attachment; filename="otc_organization_tree_sample.xlsx"');
+                header('Content-Length: ' . filesize($sampleXlsx));
+                readfile($sampleXlsx);
+                exit;
+            }
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="otc_organization_tree_template.csv"');
+            echo "No,Branch,Department,Name,Designation,Photo\n";
+            echo "1,TOP,,Maj Gen Parag A Deshmukh,COMDT & CI,comdt.jpg\n";
+            echo "2,TOP,,Brig Bhushan Asthana,DY COMDT & SI,dy_comdt.jpg\n";
+            echo "3,TRG,,Col Sanjeev Bajpayee,DS CORD,ds_cord.jpg\n";
+            echo "4,ADM,,Maj Tariq Ahmad,ADJT,adjt.jpg\n";
+            echo "5,TRG,SR TRG WING,Col R. K. Verma,SR INSTRUCTOR,sr_1.jpg\n";
+            echo "6,TRG,SR TRG WING,Lt Col S. Nair,INSTRUCTOR,sr_2.jpg\n";
+            echo "7,TRG,JR C WING,Lt Col A. Kulkarni,WING CDR,jrc_1.jpg\n";
+            echo "8,TRG,JR C WING,Maj P. Sharma,DS,jrc_2.jpg\n";
+            echo "9,TRG,BASIC TRG WING,Lt Col M. Joshi,WING CDR,basic_1.jpg\n";
+            echo "10,TRG,BASIC TRG WING,Maj N. Rao,DS,basic_2.jpg\n";
+            echo "11,TRG,MNS TRG WING,Col K. Menon,MNS WING CDR,mns_1.jpg\n";
+            echo "12,TRG,MNS TRG WING,Lt Col R. Das,INSTRUCTOR,mns_2.jpg\n";
+            echo "13,TRG,IT WING,Maj V. Kapoor,OIC IT WING,it_1.jpg\n";
+            echo "14,TRG,JR LDR WING,Maj D. Chauhan,OIC JR LDR,jrldr_1.jpg\n";
+            echo "15,TRG,HLTH TRG WING,Lt Col H. Pillai,OIC HLTH TRG,hlth_1.jpg\n";
+            echo "16,TRG,RESEARCH & SIM WING,Maj A. Sen,OIC RESEARCH WING,research_1.jpg\n";
+            exit;
+
+        case 'org-tree-import':
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+                http_response_code(405);
+                echo json_encode(['status' => 'error', 'message' => 'POST required']);
+                break;
+            }
+            $currentUser = require_role(['instituteadmin']);
+            $file = $_FILES['file'] ?? null;
+            if (!$file || $file['error'] !== UPLOAD_ERR_OK) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Valid Excel or CSV file is required']);
+                break;
+            }
+            if ($file['size'] > 15 * 1024 * 1024) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'File exceeds 15MB limit']);
+                break;
+            }
+            $ext = strtolower(pathinfo(basename((string)$file['name']), PATHINFO_EXTENSION));
+            if (!in_array($ext, ['csv', 'xlsx', 'xls', 'tsv', 'txt'], true)) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Unsupported format. Upload .xlsx, .xls, or .csv']);
+                break;
+            }
+            $rows = parse_spreadsheet_rows($file['tmp_name'], $ext);
+            if (empty($rows) || count($rows) < 2) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Spreadsheet contains no data rows']);
+                break;
+            }
+
+            // Map header columns flexibly (exact match first, then substring)
+            $headers = array_map(fn($h) => strtolower(preg_replace('/[^a-z0-9]/', '', (string)$h)), $rows[0]);
+            $findCol = static function(array $cands) use ($headers): int {
+                foreach ($cands as $c) {
+                    foreach ($headers as $idx => $h) {
+                        if ($h === $c) return (int)$idx;
+                    }
+                }
+                foreach ($headers as $idx => $h) {
+                    foreach ($cands as $c) {
+                        if (strlen($c) >= 3 && str_contains($h, $c)) return (int)$idx;
+                    }
+                }
+                return -1;
+            };
+            $numCol = $findCol(['no', 'srno', 'number', 'position', 'pos']);
+            $nameCol = $findCol(['name', 'officer', 'fullname']);
+            $desigCol = $findCol(['designation', 'role', 'rank', 'title', 'post']);
+            $branchCol = $findCol(['branch', 'division', 'group']);
+            $wingCol = $findCol(['department', 'wing', 'unit', 'section']);
+            $imgCol = $findCol(['photo', 'image', 'pic', 'filename']);
+            $keyCol = $findCol(['nodekey', 'key', 'id']);
+
+            if ($nameCol < 0 || $desigCol < 0) {
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'Spreadsheet must include "name" and "designation" columns']);
+                break;
+            }
+
+            // Collect uploaded images keyed by lowercase basename & stem
+            $uploadedImgMap = [];
+            if (!empty($_FILES['images']) && is_array($_FILES['images']['name'])) {
+                $cnt = count($_FILES['images']['name']);
+                for ($k = 0; $k < $cnt; $k++) {
+                    if (($_FILES['images']['error'][$k] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
+                    $bName = strtolower(basename((string)$_FILES['images']['name'][$k]));
+                    $stem = strtolower(pathinfo($bName, PATHINFO_FILENAME));
+                    $tmpPath = $_FILES['images']['tmp_name'][$k];
+                    $uploadedImgMap[$bName] = $tmpPath;
+                    $uploadedImgMap[$stem] = $tmpPath;
+                }
+            }
+
+            // Also extract embedded images from .xlsx (mapped by 0-based row index if anchored in drawing1.xml)
+            $xlsxRowImages = [];
+            $xlsxTmpFiles = [];
+            if ($ext === 'xlsx' && class_exists('ZipArchive')) {
+                $zip = new ZipArchive();
+                if ($zip->open($file['tmp_name']) === true) {
+                    $relsMap = [];
+                    $relsXml = $zip->getFromName('xl/drawings/_rels/drawing1.xml.rels');
+                    if ($relsXml !== false) {
+                        $rx = @simplexml_load_string($relsXml);
+                        if ($rx) {
+                            foreach ($rx->Relationship as $rel) {
+                                $rId = (string)$rel['Id'];
+                                $tgt = (string)$rel['Target'];
+                                $zipPath = ltrim(str_replace('../', 'xl/', $tgt), '/');
+                                if (!str_starts_with($zipPath, 'xl/')) $zipPath = 'xl/drawings/' . $zipPath;
+                                $relsMap[$rId] = $zipPath;
+                            }
+                        }
+                    }
+                    $drawXml = $zip->getFromName('xl/drawings/drawing1.xml');
+                    if ($drawXml !== false) {
+                        $dx = @simplexml_load_string($drawXml);
+                        if ($dx) {
+                            $dx->registerXPathNamespace('xdr', 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing');
+                            $dx->registerXPathNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+                            $dx->registerXPathNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+                            foreach ($dx->xpath('//xdr:twoCellAnchor | //xdr:oneCellAnchor') as $anc) {
+                                $fromRow = $anc->xpath('xdr:from/xdr:row');
+                                $blip = $anc->xpath('.//a:blip/@r:embed');
+                                if (!empty($fromRow) && !empty($blip)) {
+                                    $rIdx = (int)$fromRow[0];
+                                    $rId = (string)$blip[0];
+                                    if (isset($relsMap[$rId])) {
+                                        $imgBytes = $zip->getFromName($relsMap[$rId]);
+                                        if ($imgBytes !== false) {
+                                            $tmpImg = tempnam(sys_get_temp_dir(), 'orgx_');
+                                            file_put_contents($tmpImg, $imgBytes);
+                                            $xlsxRowImages[$rIdx] = $tmpImg;
+                                            $xlsxTmpFiles[] = $tmpImg;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    $zip->close();
+                }
+            }
+
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_images (
+                node_key VARCHAR(64) PRIMARY KEY,
+                filename VARCHAR(255) NOT NULL,
+                mime_type VARCHAR(100) NOT NULL,
+                uploaded_by BIGINT DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            $mysqli->query("CREATE TABLE IF NOT EXISTS mdl_otc_org_tree_nodes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                node_key VARCHAR(64) NOT NULL UNIQUE,
+                name VARCHAR(255) NOT NULL,
+                designation VARCHAR(255) NOT NULL,
+                branch VARCHAR(32) NOT NULL DEFAULT 'TRG',
+                wing VARCHAR(120) NOT NULL DEFAULT '',
+                sort_order INT NOT NULL DEFAULT 0,
+                timecreated BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+            $storageDir = '/var/www/moodledata/org_tree';
+            if (!is_dir($storageDir)) @mkdir($storageDir, 0775, true);
+
+            $saveSanitizedOrgImg = static function(string $srcTmp, string $nodeKey) use ($storageDir, $mysqli, $currentUser): bool {
+                $info = @getimagesize($srcTmp);
+                if (!$info || !in_array($info['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)) return false;
+                $src = null;
+                $ext = 'jpg';
+                $mime = $info['mime'];
+                if ($mime === 'image/jpeg') { $src = @imagecreatefromjpeg($srcTmp); $ext = 'jpg'; }
+                elseif ($mime === 'image/png') { $src = @imagecreatefrompng($srcTmp); $ext = 'png'; }
+                elseif ($mime === 'image/webp') { $src = @imagecreatefromwebp($srcTmp); $ext = 'webp'; }
+                if (!$src) return false;
+                $fname = 'org_' . $nodeKey . '_' . time() . '_' . bin2hex(random_bytes(4)) . '.' . $ext;
+                $dest = $storageDir . '/' . $fname;
+                $ok = false;
+                if ($ext === 'jpg') $ok = imagejpeg($src, $dest, 90);
+                elseif ($ext === 'png') { imagealphablending($src, false); imagesavealpha($src, true); $ok = imagepng($src, $dest, 8); }
+                elseif ($ext === 'webp') $ok = imagewebp($src, $dest, 90);
+                imagedestroy($src);
+                if (!$ok || !is_file($dest)) return false;
+                @chmod($dest, 0640);
+                $uid = (int)$currentUser['id'];
+                $ins = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_images (node_key, filename, mime_type, uploaded_by, timecreated) VALUES (?, ?, ?, ?, UNIX_TIMESTAMP()) ON DUPLICATE KEY UPDATE filename = VALUES(filename), mime_type = VALUES(mime_type), uploaded_by = VALUES(uploaded_by), timecreated = VALUES(timecreated)");
+                $ins->bind_param('sssi', $nodeKey, $fname, $mime, $uid);
+                $ins->execute();
+                $ins->close();
+                return true;
+            };
+
+            $parsedNodes = [];
+            $usedKeys = [];
+            for ($i = 1; $i < count($rows); $i++) {
+                $r = $rows[$i];
+                $name = trim((string)($r[$nameCol] ?? ''));
+                $desig = trim((string)($r[$desigCol] ?? ''));
+                if ($name === '' && $desig === '') continue;
+
+                $posNo = ($numCol >= 0 && is_numeric(trim((string)($r[$numCol] ?? '')))) ? (int)trim((string)$r[$numCol]) : $i;
+                if ($posNo <= 0) $posNo = $i;
+
+                $branch = $branchCol >= 0 ? strtoupper(trim((string)($r[$branchCol] ?? ''))) : '';
+                if (!in_array($branch, ['TOP', 'TRG', 'ADM'], true)) {
+                    $uDesig = strtoupper($desig);
+                    if (str_contains($uDesig, 'COMDT')) $branch = 'TOP';
+                    elseif (str_contains($uDesig, 'ADJT') || str_contains($uDesig, 'ADM')) $branch = 'ADM';
+                    elseif ($posNo <= 2) $branch = 'TOP';
+                    elseif ($posNo === 4) $branch = 'ADM';
+                    else $branch = 'TRG';
+                }
+                $wing = $wingCol >= 0 ? strtoupper(trim((string)($r[$wingCol] ?? ''))) : '';
+                if ($wing === '' && $branch === 'TRG' && $posNo >= 5) {
+                    $defaultWingsByPos = [
+                        5 => 'SR TRG WING', 6 => 'SR TRG WING',
+                        7 => 'JR C WING', 8 => 'JR C WING',
+                        9 => 'BASIC TRG WING', 10 => 'BASIC TRG WING',
+                        11 => 'MNS TRG WING', 12 => 'MNS TRG WING',
+                        13 => 'IT WING',
+                        14 => 'JR LDR WING',
+                        15 => 'HLTH TRG WING',
+                    ];
+                    $wing = $defaultWingsByPos[$posNo] ?? 'ADDITIONAL WING';
+                }
+                $rawKey = $keyCol >= 0 ? preg_replace('/[^a-zA-Z0-9_-]/', '', (string)($r[$keyCol] ?? '')) : '';
+                $nodeKey = $rawKey !== '' ? $rawKey : ('node_' . $posNo);
+                while (isset($usedKeys[$nodeKey])) { $nodeKey .= '_' . $i; }
+                $usedKeys[$nodeKey] = true;
+
+                $parsedNodes[] = [
+                    'node_key' => $nodeKey,
+                    'name' => $name,
+                    'designation' => $desig,
+                    'branch' => $branch,
+                    'wing' => $wing,
+                    'sort_order' => $posNo,
+                    'row_idx' => $i,
+                    'img_ref' => $imgCol >= 0 ? strtolower(trim((string)($r[$imgCol] ?? ''))) : ''
+                ];
+            }
+
+            usort($parsedNodes, static fn($a, $b) => $a['sort_order'] <=> $b['sort_order']);
+
+            if (empty($parsedNodes)) {
+                foreach ($xlsxTmpFiles as $tf) { @unlink($tf); }
+                http_response_code(400);
+                echo json_encode(['status' => 'error', 'message' => 'No valid rows with name and designation found']);
+                break;
+            }
+
+            $mysqli->begin_transaction();
+            $mysqli->query("DELETE FROM mdl_otc_org_tree_nodes");
+            $insNode = $mysqli->prepare("INSERT INTO mdl_otc_org_tree_nodes (node_key, name, designation, branch, wing, sort_order, timecreated) VALUES (?, ?, ?, ?, ?, ?, UNIX_TIMESTAMP())");
+            foreach ($parsedNodes as $pn) {
+                $insNode->bind_param('sssssi', $pn['node_key'], $pn['name'], $pn['designation'], $pn['branch'], $pn['wing'], $pn['sort_order']);
+                $insNode->execute();
+            }
+            $insNode->close();
+            $mysqli->commit();
+
+            $imgSavedCount = 0;
+            foreach ($parsedNodes as $pn) {
+                $nk = $pn['node_key'];
+                $srcImg = null;
+                $ref = $pn['img_ref'];
+                $refStem = pathinfo($ref, PATHINFO_FILENAME);
+                $nameKey = strtolower(trim($pn['name']));
+                if ($ref !== '' && isset($uploadedImgMap[$ref])) $srcImg = $uploadedImgMap[$ref];
+                elseif ($refStem !== '' && isset($uploadedImgMap[$refStem])) $srcImg = $uploadedImgMap[$refStem];
+                elseif (isset($uploadedImgMap[strtolower($nk)])) $srcImg = $uploadedImgMap[strtolower($nk)];
+                elseif (isset($uploadedImgMap[$nameKey])) $srcImg = $uploadedImgMap[$nameKey];
+                elseif (isset($xlsxRowImages[$pn['row_idx']])) $srcImg = $xlsxRowImages[$pn['row_idx']];
+
+                if ($srcImg && $saveSanitizedOrgImg($srcImg, $nk)) {
+                    $imgSavedCount++;
+                }
+            }
+            foreach ($xlsxTmpFiles as $tf) { @unlink($tf); }
+
+            echo json_encode([
+                'status' => 'success',
+                'message' => sprintf('Imported %d organization node(s) and %d photo(s).', count($parsedNodes), $imgSavedCount),
+                'count' => count($parsedNodes),
+                'images_saved' => $imgSavedCount
+            ]);
             break;
 
         case 'org-tree-upload':
@@ -8456,9 +9124,29 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'Valid node_key is required']);
                 break;
             }
-            if (empty($_FILES['image']) || !is_array($_FILES['image']) || $_FILES['image']['error'] !== UPLOAD_ERR_OK) {
+            $hasImage = (!empty($_FILES['image']) && is_array($_FILES['image']) && $_FILES['image']['error'] === UPLOAD_ERR_OK);
+            $newName = trim((string)($_POST['name'] ?? ''));
+            $newDesig = trim((string)($_POST['designation'] ?? ''));
+            if (!$hasImage && $newName === '') {
                 http_response_code(400);
-                echo json_encode(['status' => 'error', 'message' => 'Valid image file is required']);
+                echo json_encode(['status' => 'error', 'message' => 'Provide an image or officer name to update']);
+                break;
+            }
+            if ($newName !== '') {
+                $updNode = $mysqli->prepare("UPDATE mdl_otc_org_tree_nodes SET name = ?, designation = ? WHERE node_key = ?");
+                if ($updNode) {
+                    $updNode->bind_param('sss', $newName, $newDesig, $nodeKey);
+                    $updNode->execute();
+                    $updNode->close();
+                }
+            }
+            if (!$hasImage) {
+                echo json_encode([
+                    'status' => 'success',
+                    'message' => 'Organization tree entry updated',
+                    'name' => $newName,
+                    'designation' => $newDesig
+                ]);
                 break;
             }
             $imgFile = $_FILES['image'];
@@ -8541,7 +9229,9 @@ try {
             $sig = hash_hmac('sha256', 'org_tree:' . $nodeKey, get_resource_hmac_secret());
             echo json_encode([
                 'status' => 'success',
-                'message' => 'Organization tree image uploaded',
+                'message' => $newName !== '' ? 'Organization tree entry & photo updated' : 'Organization tree image uploaded',
+                'name' => $newName,
+                'designation' => $newDesig,
                 'image_url' => '/api/org-tree/image?key=' . rawurlencode($nodeKey) . '&sig=' . $sig . '&_t=' . time()
             ]);
             break;
@@ -8609,7 +9299,13 @@ try {
             $del->bind_param('s', $nodeKey);
             $del->execute();
             $del->close();
-            echo json_encode(['status' => 'success', 'message' => 'Organization tree image removed']);
+            $delNode = $mysqli->prepare("DELETE FROM mdl_otc_org_tree_nodes WHERE node_key = ?");
+            if ($delNode) {
+                $delNode->bind_param('s', $nodeKey);
+                $delNode->execute();
+                $delNode->close();
+            }
+            echo json_encode(['status' => 'success', 'message' => 'Organization tree entry removed']);
             break;
 
         default:

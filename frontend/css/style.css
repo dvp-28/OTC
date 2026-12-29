@@ -5265,3 +5265,126 @@ body.theme-light .badge-status-active {
 }
 
  
+
+/* Organization Tree photo hover actions */
+.org-tree-photo-box .org-tree-photo-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.org-tree-photo-box:hover .org-tree-photo-actions,
+.org-tree-photo-box:focus-within .org-tree-photo-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Organization Tree LMS Regimental Theme */
+.org-tree-canvas {
+  background-color: var(--bg-primary, #0b1016);
+  background-image: none;
+}
+
+[data-theme="light"] .org-tree-canvas {
+  background-color: #f8fafc;
+  background-image: none;
+}
+
+.org-tree-line {
+  background: #8b1e2f;
+}
+
+[data-theme="light"] .org-tree-line {
+  background: #8b1e2f;
+}
+
+.org-tree-photo-box {
+  border: 2px solid rgba(212, 175, 55, 0.65);
+  border-radius: 6px;
+  background: #121926;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+
+[data-theme="light"] .org-tree-photo-box {
+  border: 2px solid rgba(139, 30, 47, 0.35);
+  background: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.org-tree-card-top1 {
+  background: linear-gradient(135deg, #8b1e2f 0%, #681320 100%);
+  color: #ffffff;
+  border: 1.5px solid #d4af37;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px rgba(139, 30, 47, 0.35);
+}
+
+.org-tree-card-top2 {
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  color: #f8fafc;
+  border: 1.5px solid #d4af37;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.org-tree-card-branch {
+  background: var(--bg-secondary, #121926);
+  color: var(--text-main, #f8fafc);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+}
+
+.org-tree-branch-pill {
+  background: linear-gradient(135deg, #8b1e2f 0%, #681320 100%);
+  color: #f3d779;
+  border: 1.5px solid #d4af37;
+  border-radius: 5px;
+  letter-spacing: 0.5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.org-tree-wing-pill {
+  background: var(--bg-secondary, #121926);
+  color: var(--gold-light, #f3d779);
+  border: 1.5px solid #d4af37;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+.org-tree-officer-card {
+  background: var(--bg-secondary, #121926);
+  color: var(--text-main, #f8fafc);
+  border: 1.5px solid rgba(212, 175, 55, 0.45);
+  border-top: 2px solid #8b1e2f;
+  border-radius: 5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+
+.org-tree-role-text {
+  color: var(--gold-light, #f3d779);
+}
+
+[data-theme="light"] .org-tree-card-branch,
+[data-theme="light"] .org-tree-officer-card {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+  border-top-color: #8b1e2f;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="light"] .org-tree-wing-pill {
+  background: #0f172a;
+  color: #f3d779;
+  border-color: #d4af37;
+}
+
+[data-theme="light"] .org-tree-role-text {
+  color: #8b1e2f;
+}
+
+[data-theme="light"] .org-tree-card-top1 .org-tree-role-text,
+[data-theme="light"] .org-tree-card-top2 .org-tree-role-text {
+  color: #f3d779;
+}
