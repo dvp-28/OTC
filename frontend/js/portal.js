@@ -724,11 +724,11 @@ function populateCategoryDropdowns() {
         let assignedCatIds = null;
         if (isRestrictedRole) {
             const userAssignedIds = (currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
-                ? currentUser.assigned_courses.map(Number)
-                : (currentUser.role === 'student' ? (currentUser.enrolled_courses || []).map(c => Number(c.id)) : []);
+                ? currentUser.assigned_courses.map(normId)
+                : (currentUser.role === 'student' ? (currentUser.enrolled_courses || []).map(c => normId(c.id)) : []);
             const visibleCourseList = (courses || []).filter(c => {
                 if (currentUser.role === 'student' && Number(c.visible) === 0) return false;
-                return userAssignedIds.includes(Number(c.id)) || Boolean(c.can_edit);
+                return userAssignedIds.includes(normId(c.id)) || Boolean(c.can_edit);
             });
             assignedCatIds = new Set(
                 visibleCourseList
@@ -1175,14 +1175,14 @@ function renderDashboardMockupGrid() {
     // Filter courses for student or course admin to their assigned courses
     const userAssignedIds = (isStudent || isCourseAdmin)
         ? ((currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
-            ? currentUser.assigned_courses.map(Number)
-            : (currentUser.enrolled_courses || []).map(c => Number(c.id)))
+            ? currentUser.assigned_courses.map(normId)
+            : (currentUser.enrolled_courses || []).map(c => normId(c.id)))
         : null;
 
     const displayCourses = userAssignedIds
         ? courses.filter(c => {
             if (isStudent && Number(c.visible) === 0) return false;
-            return userAssignedIds.includes(Number(c.id)) || Boolean(c.can_edit);
+            return userAssignedIds.includes(normId(c.id)) || Boolean(c.can_edit);
         })
         : courses;
 
@@ -1765,15 +1765,15 @@ function renderCourses(filter) {
     const isCourseAdmin = currentUser && currentUser.role === 'courseadmin';
     const userAssignedIds = (isStudent || isCourseAdmin)
         ? ((currentUser.assigned_courses && currentUser.assigned_courses.length > 0)
-            ? currentUser.assigned_courses.map(Number)
-            : (isStudent ? (currentUser.enrolled_courses || []).map(c => Number(c.id)) : []))
+            ? currentUser.assigned_courses.map(normId)
+            : (isStudent ? (currentUser.enrolled_courses || []).map(c => normId(c.id)) : []))
         : null;
 
     const filtered = courses.filter(c => {
         if (isStudent && Number(c.visible) === 0) {
             return false;
         }
-        if (userAssignedIds && !userAssignedIds.includes(Number(c.id)) && !c.can_edit) {
+        if (userAssignedIds && !userAssignedIds.includes(normId(c.id)) && !c.can_edit) {
             return false;
         }
         if (filter === 'all') return true;
@@ -1822,7 +1822,7 @@ function renderCourses(filter) {
         if ((c.category_code || '').includes('NUR')) typeClass = 'nur';
         if ((c.category_code || '').includes('NT')) typeClass = 'nt';
 
-        const canEdit = c.can_edit;
+        const canEdit = !!(currentUser && currentUser.role === 'instituteadmin' && c.can_edit);
         const openBtnLabel = (currentUser && currentUser.role === 'student') ? 'View Course' : 'Open Course';
         const openIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 1-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>`;
         const editIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>`;
@@ -1938,7 +1938,7 @@ async function openClassroom(courseId) {
     // Role-based upload button visibility for this specific course
     const canUpload = (currentUser && currentUser.role === 'instituteadmin') ||
         (currentUser && currentUser.role === 'courseadmin' && (
-            (currentUser.assigned_courses || []).map(Number).includes(activeCourseId) ||
+            (currentUser.assigned_courses || []).map(normId).includes(normId(activeCourseId)) ||
             Boolean(course && course.can_edit)
         ));
 
@@ -2234,7 +2234,7 @@ function closeClassroomVideo() {
 
     // Restore Add button if authorized
     const canUpload = (currentUser && currentUser.role === 'instituteadmin') ||
-        (currentUser && currentUser.role === 'courseadmin' && (currentUser.assigned_courses || []).map(Number).includes(activeCourseId));
+        (currentUser && currentUser.role === 'courseadmin' && (currentUser.assigned_courses || []).map(normId).includes(normId(activeCourseId)));
     const addPptInline = document.getElementById('classroom-add-ppt-inline-wrapper');
     if (addPptInline) {
         addPptInline.style.display = canUpload ? 'flex' : 'none';
@@ -6021,6 +6021,10 @@ function populateCourseAdminDropdown() {
 }
 
 async function openEditCourseModal(preselect) {
+    if (!currentUser || currentUser.role !== 'instituteadmin') {
+        showToast('Only Institute Admin can edit course details', 'error');
+        return;
+    }
     let courseId = preselect;
     if (!courseId) {
         courseId = (courses && courses.length > 0) ? normId(courses[0].id) : '';

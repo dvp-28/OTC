@@ -1625,6 +1625,10 @@ function ek_decrypt_request_ids(string $action, array &$body): void {
     if (isset($body['user_id']) && !is_int($body['user_id'])) $body['user_id'] = $dec('user', $body['user_id']);
 
     if (isset($body['admin_id'])) $body['admin_id'] = $dec('user', $body['admin_id']);
+    if (isset($body['course_admin_id']) && !is_int($body['course_admin_id'])) {
+        $rawCa = (string)$body['course_admin_id'];
+        $body['course_admin_id'] = ($rawCa === '' || $rawCa === '0') ? 0 : $dec('user', $rawCa);
+    }
     if (isset($body['category'])) $body['category'] = $dec('cat', $body['category']);
     if (isset($body['category_id'])) $body['category_id'] = $dec('cat', $body['category_id']);
     if (isset($body['academic_year_id'])) $body['academic_year_id'] = $dec('ay', $body['academic_year_id']);
@@ -1686,6 +1690,7 @@ function ek_encrypt_response_ids(string $action, array $res): array {
         if (isset($c['id']) && is_numeric($c['id'])) $c['id'] = encrypt_api_id('course', (int)$c['id']);
         if (isset($c['category']) && is_numeric($c['category'])) $c['category'] = encrypt_api_id('cat', (int)$c['category']);
         if (isset($c['category_id']) && is_numeric($c['category_id'])) $c['category_id'] = encrypt_api_id('cat', (int)$c['category_id']);
+        if (isset($c['course_admin_id']) && is_numeric($c['course_admin_id']) && (int)$c['course_admin_id'] > 0) $c['course_admin_id'] = encrypt_api_id('user', (int)$c['course_admin_id']);
         if (isset($c['course_admin_ids']) && is_array($c['course_admin_ids'])) $c['course_admin_ids'] = array_map(fn($v) => encrypt_api_id('user', (int)$v), $c['course_admin_ids']);
         foreach (['assigned_admins', 'course_admins'] as $k) {
             if (isset($c[$k]) && is_array($c[$k])) {
@@ -2581,7 +2586,7 @@ try {
                     $row['can_edit'] = true;
                     $row['can_delete'] = true;
                 } elseif ($currentUser['role'] === 'courseadmin') {
-                    $row['can_edit'] = in_array($cId, $currentUser['assigned_courses'] ?? []);
+                    $row['can_edit'] = false;
                 }
 
                 // Real database-backed enrolled students count (excludes Course Admins/Teachers assigned to the course)
@@ -5954,7 +5959,7 @@ try {
                 echo json_encode(['status' => 'error', 'message' => 'POST required']);
                 break;
             }
-            $currentUser = require_role(['instituteadmin', 'courseadmin']);
+            $currentUser = require_role(['instituteadmin']);
 
             $courseId = (int)($body['course_id'] ?? 0);
             $fullname = trim($body['fullname'] ?? '');
